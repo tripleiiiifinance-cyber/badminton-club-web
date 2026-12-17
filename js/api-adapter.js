@@ -1,0 +1,969 @@
+/**
+ * api-adapter.js — ชั้นเดียวที่หน้าจอเรียกใช้ (สัญญา docs/contracts.md 5e + 5f) — QA-19: server เป็นหลัก
+ *
+ * โครงสร้าง
+ *  1) ขนส่ง (transport): ทุกคำสั่งส่ง { action, commandId, auth, payload } ไปที่ backend.execute() ตรงตัว ชื่อ action/ฟิลด์ payload
+ *     เป็นของเซิร์ฟเวอร์ (setRest/clearRest, saveProgram{games}, moveQueuedGame{toPosition, expectedVersion}, editQueuedGame{teamA,teamB,expectedVersion},
+ *     callToCourt/startGame/finishGame{expectedVersion, skipReason, restRoundReason}, waiveCondition{draftOrGameId}, recordShuttles{count,reason},
+ *     recordDrink{item,qty}, freezeBills{sessionId}, savePrefs{prefs.mixedType,...}) และคืนผลของเซิร์ฟเวอร์ตามเดิม
+ *     ({ok,data,notices,duplicate} หรือ {ok:false, code, message, errors}) — ต้นแบบ: backend = เซิร์ฟเวอร์จำลองของหน้าต้นแบบ (โค้ด server จริงในหน่วยความจำ)
+ *     ระบบจริง (R3-Y, opts.gas): google.script.run.apiExecute / apiView / apiUploadSlip / apiSlipImage พร้อม auth:{idToken} LIFF ทุกครั้ง
+ *     R3-AA: opts.gas.transport = 'fetch' + apiUrl → POST JSON {op:'execute'|'view'|'uploadSlip'|'slipImage', ...} ไป Apps Script /exec (หน้า GitHub Pages)
+ *  2) ประกอบหน้า (pages.*): ประกอบจาก read model ของเซิร์ฟเวอร์เท่านั้น (ไม่อ่านสถานะภายใน) — ข้อมูลที่ไม่มีสิทธิ์จึงไม่มีมาตั้งแต่ต้น
+ *  3) เครื่องมือผู้จัด (tools.*): คำนวณฝั่งหน้าจอด้วย src/matching (planProgram/checkManual/eligibleForSlot/suggestReplacement/refillVacancy)
+ *     จากข้อมูล matchingView ที่เซิร์ฟเวอร์ส่งให้ผู้จัดเท่านั้น; ผลเป็น "ข้อเสนอ" — การบันทึกจริงผ่านคำสั่งเซิร์ฟเวอร์ซึ่งตรวจซ้ำใต้ล็อก
+ *  4) จำลองเครือข่าย: เน็ตหลุด / เน็ตช้า / บันทึกชนกัน (ไม่ส่งถึงเซิร์ฟเวอร์เมื่อจำลองเน็ตหลุด)
+ * ข้อมูลทั้งหมดเป็นข้อมูลสมมติ ไม่มีการเชื่อม Apps Script / LINE / พร้อมเพย์ / บริการตรวจสลิปจริง
+ */
+var BadmintonApiAdapter = (function () {
+  'use strict';
+  var G = typeof globalThis !== 'undefined' ? globalThis : this;
+  function dep(name, path) {
+    if (G && G[name]) return G[name];
+    if (typeof require === 'function') { try { return require(path); } catch (e) { return null; } }
+    return null;
+  }
+  var MIN = 60000, BKK = 7 * 3600000, QUEUE_MAX = 10;
+  function clone(x) { return x == null ? x : JSON.parse(JSON.stringify(x)); }
+  function dateKey(ms) { return new Date(ms + BKK).toISOString().slice(0, 10); }
+
+  /** ป้ายสิทธิ์สำหรับซ่อน/แสดงปุ่มในหน้าจอเท่านั้น — เซิร์ฟเวอร์ตรวจทุกคำสั่งเอง (R2-4, R3-A, R3-B, R3-D) */
+  var BASE = ['program.view', 'history.view', 'table.view', 'rest.self', 'prefs.own', 'bill.viewOwn', 'slip.submitOwn'];
+  var ROLE_ACTIONS = {
+    player: BASE.slice(),
+    organizer: BASE.concat(['matching.manage', 'rest.other', 'arrive.mark', 'game.control', 'prefs.session', 'level.confirm', 'result.edit']),
+    admin: BASE.concat(['level.confirm', 'result.edit', 'role.grant']), // ไม่มี matching.manage / rest.other / bill.viewAll
+    cashier: BASE.concat(['bill.viewAll', 'shuttle.record', 'drink.record', 'bill.freeze', 'slip.verify', 'prices.set'])
+  };
+  var SESSION_SCOPED = { 'rest.other': 1, 'arrive.mark': 1, 'matching.manage': 1, 'game.control': 1, 'prefs.session': 1 };
+  /** actor = { roles, sessionsOrganized } จาก sessionInfo ของเซิร์ฟเวอร์ */
+  function hints(actor, sessionId) {
+    var out = {};
+    (actor && actor.roles || []).forEach(function (r) {
+      (ROLE_ACTIONS[r] || []).forEach(function (a) {
+        if (SESSION_SCOPED[a] && (actor.sessionsOrganized || []).indexOf(sessionId) === -1) return;
+        out[a] = true;
+      });
+    });
+    return out;
+  }
+  function localCan(actor, action, target, sessionId) { var h = hints(actor, sessionId); return { allowed: !!h[action] }; }
+
+  var COND_LABEL = { mixed: 'เน้นตีคู่ผสม', heavy: 'เน้นตีเกมหนัก', control: 'เน้นตีคุม', controlled: 'เน้นให้คุม', like: 'ชอบตีกับ', dislike: 'ไม่ชอบตีกับ', ban: 'ข้อห้ามของผู้จัด', pairType: 'รูปแบบคู่' };
+  var PAIR_LABEL = { MD: 'ชายคู่', WD: 'หญิงคู่', XD: 'คู่ผสม' };
+
+  /** รหัสผิดพลาดของเซิร์ฟเวอร์ → ประเภทแถบแจ้ง + คำอธิบายไทย */
+  var CODE_KIND = { NETWORK: 'offline', LOCK_BUSY: 'conflict', STALE_VERSION: 'conflict', STALE_QUEUE: 'conflict', STALE_STATUS: 'conflict', APPLY_CONFLICT: 'conflict',
+    FORBIDDEN: 'forbidden', ORGANIZER_ONLY: 'forbidden', NOT_SESSION_ORGANIZER: 'forbidden', NOT_SESSION_MANAGER: 'forbidden', PRIVATE: 'forbidden', NOT_SELF: 'forbidden',
+    CASHIER_CANNOT_CHANGE_OTHERS: 'forbidden', UNAUTHENTICATED: 'forbidden', NOT_REGISTERED: 'forbidden', NOT_IN_SESSION: 'forbidden', ADMIN_CANNOT_ACT_FOR_MEMBER: 'forbidden',
+    NOT_SESSION_CASHIER: 'forbidden', REFUND_STALE: 'conflict',
+    // R3-Z: ชื่อเล่นซ้ำตอนสมัคร = คำเตือนให้ผู้ใช้เลือก (แก้ชื่อ หรือ "ใช้ชื่อนี้ต่อ" ด้วย confirmDuplicateName:true) ไม่ใช่สิทธิ์/ชนกัน
+    DUPLICATE_NICKNAME: 'invalid',
+    // R3-L: รายการเข้าบิลไปแล้ว/ถูกลบจากอีกเครื่อง → โหลดใหม่ให้เห็นสถานะล่าสุด; R3-M: แอดมินตั้งตนเองเป็นคนเก็บเงินไม่ได้
+    DRINK_ALREADY_BILLED: 'conflict', DRINK_VOIDED: 'conflict', SELF_ROLE_CHANGE: 'forbidden',
+    // R3-AA: หมดเวลารอเซิร์ฟเวอร์ = แถบเน็ตหลุด + ปุ่มลองอีกครั้ง (commandId เดิม)
+    TIMEOUT: 'offline' };
+  /**
+   * R3-J: ข้อความไทยของการปรับปรุงบิล / คืนเงิน (ใช้แทนข้อความเซิร์ฟเวอร์ — ผู้ใช้เข้าใจง่าย ไม่มีศัพท์ภายใน)
+   * STALE_VERSION ในจอปรับปรุงบิล = บิลหรือเกมเปลี่ยนระหว่างดูตัวอย่างกับกดยืนยัน → โหลดตัวอย่างใหม่
+   */
+  var ADJUST_TH = {
+    STALE_VERSION: 'บิลเพิ่งเปลี่ยนจากอีกเครื่อง โหลดตัวอย่างใหม่',
+    REFUND_STALE: 'ยอดต้องคืนเพิ่งเปลี่ยนจากอีกเครื่อง ตรวจยอดใหม่แล้วกดอีกครั้ง',
+    LEGACY_BILL: 'บิลนี้ออกด้วยวิธีปัดเศษแบบเก่า ระบบคำนวณการปรับปรุงให้ไม่ได้ ให้แอดมินตรวจ',
+    EXTRA_ROUNDING_UNKNOWN: 'รายการเพิ่มเติมของบิลนี้ไม่มีข้อมูลการปัดเศษ ระบบคำนวณการปรับปรุงให้ไม่ได้ ให้แอดมินตรวจ',
+    GAME_IN_TWO_PLACES: 'เกมนี้อยู่ทั้งในบิลเดิมและรายการเพิ่มเติม ระบบคำนวณการปรับปรุงให้ไม่ได้ ให้แอดมินตรวจ',
+    PRICE_MISSING: 'ไม่พบราคาลูกของบิลนี้ ระบบคำนวณการปรับปรุงให้ไม่ได้',
+    BAD_ADJUSTMENT: 'ระบบคำนวณยอดปรับปรุงไม่ผ่านการตรวจ ยังไม่ได้บันทึก ลองโหลดตัวอย่างใหม่',
+    BILLING_NOT_CONFIGURED: 'ระบบคิดเงินยังไม่พร้อมปรับปรุงบิล',
+    FORBIDDEN: 'ปรับปรุงบิลและบันทึกคืนเงินได้เฉพาะคนเก็บเงินของรอบนี้',
+    NOT_SESSION_CASHIER: 'ปรับปรุงบิลและบันทึกคืนเงินได้เฉพาะคนเก็บเงินของรอบนี้',
+    BAD_COUNT: 'จำนวนลูกไม่ถูกต้อง',
+    BILL_NOT_OPEN: 'บิลของสมาชิกในเกมนี้ปรับปรุงไม่ได้ (บิลถูกยกเลิก)',
+    GAME_NOT_IN_ANY_BILL: 'เกมนี้ยังไม่อยู่ในบิลของใคร แก้จำนวนลูกได้ตามปกติ',
+    NO_REFUND_DUE: 'บิลนี้ไม่มียอดต้องคืนแล้ว',
+    BILL_NOT_FOUND: 'ไม่พบบิล',
+    NETWORK: 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ (เน็ตหลุด) • ยังไม่ได้บันทึก',
+    LOCK_BUSY: 'ระบบกำลังบันทึกคำสั่งอื่น ลองใหม่อีกครั้ง'
+  };
+  /** รหัสที่มีเฉพาะงานปรับปรุงบิล/คืนเงิน — ใช้ข้อความไทยข้างบนแทนข้อความเซิร์ฟเวอร์ทุกที่ (รหัสร่วมอย่าง STALE_VERSION ใช้เฉพาะในจอปรับปรุงบิล) */
+  var ADJUST_ONLY = { REFUND_STALE: 1, NO_REFUND_DUE: 1, LEGACY_BILL: 1, EXTRA_ROUNDING_UNKNOWN: 1, GAME_IN_TWO_PLACES: 1,
+    PRICE_MISSING: 1, BAD_ADJUSTMENT: 1, BILLING_NOT_CONFIGURED: 1 };
+  function adjustErrorText(res) {
+    if (!res) return 'เกิดข้อผิดพลาด';
+    return ADJUST_TH[res.code] || describeError(res);
+  }
+  /**
+   * R3-T: ข้อความไทยของการเช็คบิลรายคน (freezeMyBill / freezeBills{memberId}) — ไม่มีรหัสภายใน
+   * self = สมาชิกเช็คของตนเอง (ใช้ "คุณ") / ไม่ใช่ = คนเก็บเงินเช็คให้สมาชิกที่เลือก
+   * NOT_FINALIZABLE / EXTRAS_NOT_READY: ข้อความเซิร์ฟเวอร์มีรายละเอียดเกม ("เกมส์ N" — R3-V) จึงใช้ข้อความนั้นเมื่อไม่มีรหัสภายใน
+   */
+  var FREEZE_TH = {
+    NOT_SELF: function () { return 'เช็คบิลได้เฉพาะบิลของตนเอง'; },
+    NOT_IN_SESSION: function (self) { return (self ? 'คุณ' : 'สมาชิกคนนี้') + 'ไม่ได้ร่วมรอบนี้ (ยังไม่ได้กด "มาแล้ว") จึงเช็คบิลไม่ได้'; },
+    NOT_FINALIZABLE: function (self) { return 'ยังเช็คบิลไม่ได้ ' + (self ? 'รอคนเก็บเงินยืนยันจำนวนลูกของเกมที่คุณเล่นก่อน' : 'รอยืนยันจำนวนลูกของเกมที่สมาชิกคนนี้เล่นก่อน'); },
+    ALREADY_FROZEN: function (self) { return (self ? 'คุณ' : 'สมาชิกคนนี้') + 'เช็คบิลรอบนี้แล้ว'; },
+    EXTRAS_NOT_READY: function () { return 'เช็คบิลแล้ว ส่วนที่ตีต่อยังไม่จบหรือคนเก็บเงินยังไม่ยืนยันจำนวนลูก'; },
+    SESSION_CLOSED: function () { return 'รอบนัดนี้ปิดแล้ว เช็คบิลไม่ได้'; },
+    NOT_SESSION_CASHIER: function () { return 'เช็คบิลให้คนอื่นได้เฉพาะคนเก็บเงินของรอบนี้'; },
+    FORBIDDEN: function () { return 'เช็คบิลให้คนอื่นได้เฉพาะคนเก็บเงินของรอบนี้ (สมาชิกเช็คได้เฉพาะบิลของตนเอง)'; },
+    BILLING_NOT_CONFIGURED: function () { return 'ยังคิดบิลของรอบนี้ไม่ได้ ให้คนเก็บเงินตั้งค่าสนามและราคาลูกก่อน'; },
+    BAD_MEMBER: function () { return 'เลือกสมาชิกไม่ถูกต้อง'; }
+  };
+  var DETAIL_OK = { NOT_FINALIZABLE: 1, EXTRAS_NOT_READY: 1 };
+  /** ข้อความภายในที่ห้ามถึงจอ: รหัสคำสั่ง/ข้อผิดพลาด (ตัวพิมพ์ใหญ่ + ขีดล่าง) หรือรหัสสมาชิก/เกม */
+  var INTERNAL_TEXT = /[A-Z]{2,}_[A-Z_]+|\b[MG]\d{3,}\b/;
+  function freezeErrorText(res, self) {
+    if (!res) return 'เกิดข้อผิดพลาด';
+    if (res.code === 'NETWORK' || res.code === 'LOCK_BUSY' || res.code === 'STALE_VERSION') return describeError(res);
+    var msg = res.message ? userTerms(res.message) : '';
+    if (DETAIL_OK[res.code] && msg && !INTERNAL_TEXT.test(msg)) return msg;
+    if (FREEZE_TH[res.code]) return FREEZE_TH[res.code](!!self);
+    var d = describeError(res);
+    return INTERNAL_TEXT.test(d) ? 'เช็คบิลไม่สำเร็จ ลองใหม่อีกครั้ง หรือแจ้งคนเก็บเงิน' : d;
+  }
+  /**
+   * R3-X: ข้อความไทยของการอัปโหลดรูปสลิป (ทั้งรหัสจากเซิร์ฟเวอร์ apiUploadSlip และรหัสฝั่งหน้าจอตอนย่อ/แปลงรูป) — ไม่มีรหัสภายใน
+   * รหัสที่ไม่รู้จัก: ใช้ข้อความเซิร์ฟเวอร์ถ้าเป็นไทยและไม่มีรหัสภายใน ไม่งั้นข้อความกลาง
+   */
+  var SLIP_UP_TH = {
+    // หน้าจอ (ก่อนส่ง)
+    NOT_IMAGE: 'เลือกไฟล์รูปภาพสลิปเท่านั้น (JPG หรือ PNG)',
+    IMAGE_UNSUPPORTED: 'เครื่องนี้เปิดรูปนี้ไม่ได้ (เช่นไฟล์ HEIC) ให้แคปหน้าจอสลิป หรือบันทึกรูปเป็น JPG/PNG แล้วเลือกใหม่',
+    IMAGE_TOO_LARGE: 'รูปใหญ่เกินไปแม้ย่อแล้ว ให้แคปหน้าจอเฉพาะสลิปแล้วเลือกใหม่',
+    // เซิร์ฟเวอร์ (contracts.md R3-X: apiUploadSlip / submitSlip)
+    UNAUTHENTICATED: 'ยืนยันตัวตนไม่สำเร็จ ปิดแล้วเปิดหน้านี้จาก LINE ใหม่',
+    NOT_REGISTERED: 'ยังไม่ได้สมัครสมาชิก กรุณาสมัครก่อนใช้งาน',
+    BILL_NOT_FOUND: 'ไม่พบบิลนี้ ระบบโหลดข้อมูลล่าสุดให้แล้ว',
+    BILL_NOT_OPEN: 'บิลนี้ไม่ได้เปิดรับชำระแล้ว',
+    FORBIDDEN: 'แนบสลิปได้เฉพาะเจ้าของบิลและคนเก็บเงินของรอบนี้',
+    NOT_SESSION_CASHIER: 'แนบสลิปแทนสมาชิกได้เฉพาะคนเก็บเงินของรอบนี้',
+    SLIP_BAD_TYPE: 'รองรับเฉพาะรูป JPG หรือ PNG',
+    SLIP_BAD_DATA: 'ไฟล์รูปเสีย เลือกรูปสลิปใหม่',
+    SLIP_CONTENT_MISMATCH: 'ไฟล์ไม่ใช่รูปภาพจริง เลือกรูปสลิปใหม่',
+    SLIP_TOO_LARGE: 'รูปใหญ่เกิน 2 MB ให้แคปหน้าจอเฉพาะสลิปแล้วเลือกใหม่',
+    SLIP_STORAGE_NOT_CONFIGURED: 'ระบบยังไม่พร้อมรับรูปสลิป แจ้งผู้ดูแลก๊วน',
+    SLIP_UPLOAD_FAILED: 'บันทึกรูปสลิปไม่สำเร็จ ลองใหม่อีกครั้ง',
+    SLIP_NOT_IN_FOLDER: 'รูปสลิปหมดอายุหรือไม่พบ กรุณาแนบใหม่',
+    // ดูรูปสลิป (3.1)
+    SLIP_EXPIRED: 'รูปสลิปหมดอายุแล้ว (เก็บไว้ 15 วัน)',
+    NO_SLIP: 'รายการนี้ไม่มีรูปสลิป',
+    PAYMENT_NOT_FOUND: 'ไม่พบรายการชำระนี้ ระบบโหลดข้อมูลล่าสุดให้แล้ว',
+    COMMAND_ID_REUSED: 'เปลี่ยนรูปหลังกดส่งแล้ว ให้กดส่งใหม่อีกครั้ง',
+    LOCK_BUSY: 'ระบบกำลังบันทึกคำสั่งอื่น ลองใหม่อีกครั้ง',
+    NETWORK: 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ (เน็ตหลุด) • ยังไม่ได้ส่งสลิป',
+    TIMEOUT: 'เซิร์ฟเวอร์ตอบช้าเกินไป • ไม่แน่ใจว่าส่งสลิปแล้วหรือยัง กดส่งอีกครั้งได้ ระบบไม่บันทึกซ้ำ',
+    BODY_TOO_LARGE: 'รูปใหญ่เกิน 2 MB ให้แคปหน้าจอเฉพาะสลิปแล้วเลือกใหม่'
+  };
+  function slipUploadErrorText(res) {
+    if (!res) return 'อัปโหลดสลิปไม่สำเร็จ ลองใหม่อีกครั้ง';
+    if (SLIP_UP_TH[res.code]) return SLIP_UP_TH[res.code];
+    var msg = res.message ? userTerms(res.message) : '';
+    if (msg && /[ก-๙]/.test(msg) && !INTERNAL_TEXT.test(msg) && !/\b[A-Z]{3,}\b/.test(msg)) return msg;
+    return 'อัปโหลดสลิปไม่สำเร็จ ลองใหม่อีกครั้ง';
+  }
+  /** R3-X 3.1: ข้อความไทยของการเปิดดูรูปสลิป (สิทธิ์ต่างจากการแนบ: ดูได้เฉพาะเจ้าของบิล/คนเก็บเงินของรอบ) */
+  function slipViewErrorText(res) {
+    if (res && (res.code === 'FORBIDDEN' || res.code === 'NOT_SESSION_CASHIER')) return 'ดูรูปสลิปได้เฉพาะเจ้าของบิลและคนเก็บเงินของรอบนี้';
+    if (res && res.code === 'UNKNOWN_VIEW') return 'ระบบยังเปิดดูรูปสลิปไม่ได้';
+    return slipUploadErrorText(res).replace('อัปโหลดสลิปไม่สำเร็จ', 'เปิดรูปสลิปไม่สำเร็จ');
+  }
+  /** R3-Z ข้อความเตือนชื่อเล่นซ้ำ (ใช้เมื่อเซิร์ฟเวอร์ไม่ส่งข้อความไทยมา) — ไม่บอกข้อมูลของสมาชิกที่ชื่อซ้ำ */
+  var DUP_NICK_TH = 'มีสมาชิกใช้ชื่อนี้แล้ว แนะนำให้เติมคำต่อท้าย เช่น \'ต้น บางนา\' เพื่อให้เพื่อนแยกออก';
+  var CODE_TH = {
+    QUEUE_FULL: 'คิวล่วงหน้าเต็ม 10 เกมแล้ว', STALE_QUEUE: 'คิวถูกแก้จากอีกเครื่องแล้ว ระบบโหลดคิวล่าสุดให้แล้ว ตรวจแล้วลองอีกครั้ง',
+    STALE_VERSION: 'ข้อมูลถูกแก้จากอีกเครื่องแล้ว ระบบโหลดล่าสุดให้แล้ว ตรวจแล้วลองอีกครั้ง', VERSION_REQUIRED: 'หน้าจอไม่ได้ส่งเลขรุ่นข้อมูล (ต้องรีเฟรช)',
+    LINEUP_INVALID: 'ตรวจรายชื่อไม่ผ่าน', REST_ROUND: 'มีคนที่เพิ่งจบเกม ต้องเว้นอย่างน้อย 1 เกมที่ถูกเรียก',
+    REST_ROUND_REASON_REQUIRED: 'คนพร้อมไม่พอสำหรับเว้นรอบ ถ้าจะเรียกต้องระบุเหตุผล', QUEUE_ORDER: 'มีคิวก่อนหน้าพร้อมลงก่อน ถ้าจะข้ามต้องระบุเหตุผล',
+    PLAYER_BUSY: 'ผู้เล่นกำลังเล่นหรือถูกเรียกสนามอื่น', COURT_BUSY: 'สนามนี้ยังไม่ว่าง', ORGANIZER_ONLY: 'ทำได้เฉพาะผู้จัดก๊วนของรอบนี้ (แอดมินอย่างเดียวไม่ได้)',
+    MATCHING_REQUIRED: 'เซิร์ฟเวอร์ยังไม่ได้เชื่อมโมดูลตรวจจัดคู่ จึงบันทึกไม่ได้', NOT_QUEUED: 'เกมนี้ไม่ได้อยู่ในคิวรอแล้ว', UNKNOWN_ACTION: 'เซิร์ฟเวอร์ยังไม่รองรับคำสั่งนี้',
+    BILLS_FROZEN: 'รอบนี้เช็คบิลแล้ว', NOT_FINALIZABLE: 'ยังเช็คบิลไม่ได้', REASON_REQUIRED: 'ต้องระบุเหตุผล', PLAYING_FINISH_FIRST: 'กำลังเล่นอยู่ บันทึกผลเกมนี้ก่อน',
+    SHUTTLE_COUNT_MISSING: 'ยังไม่ได้ลงจำนวนลูกของเกมนี้', GAME_NOT_FINISHED: 'ยืนยันจำนวนลูกได้หลังผู้จัดบันทึกผลจบเกม', GAME_NOT_STARTED: 'เกมยังไม่เริ่ม',
+    DUPLICATE_ITEM: 'มีรายการชื่อนี้อยู่แล้ว', DRINK_ITEM_REMOVED: 'รายการนี้ถูกลบแล้ว', ITEM_NOT_FOUND: 'ไม่พบรายการ', BAD_ITEM: 'ชื่อรายการ 1–40 ตัวอักษร', BAD_PRICE: 'ราคาต้องเป็นตัวเลขไม่ติดลบ',
+    BAD_PHONE: 'เบอร์มือถือต้องเป็นเบอร์ไทย 10 หลัก ขึ้นต้นด้วย 06, 08 หรือ 09', PHONE_REQUIRED: 'กรุณากรอกเบอร์มือถือ',
+    LOCK_BUSY: 'ระบบกำลังบันทึกคำสั่งอื่น ลองใหม่อีกครั้ง', NETWORK: 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ (เน็ตหลุด) • ยังไม่ได้บันทึก',
+    // R3-Y: แยกรหัสตัวตน — ยังไม่สมัคร (ไปหน้าสมัคร) / ยืนยันตัวตนไม่สำเร็จ (ล็อกอินใหม่)
+    NOT_REGISTERED: 'ยังไม่ได้สมัครสมาชิก กรุณาสมัครก่อนใช้งาน', UNAUTHENTICATED: 'ยืนยันตัวตนกับ LINE ไม่สำเร็จ ปิดหน้านี้แล้วเปิดใหม่จาก LINE',
+    LOGIN_REQUIRED: 'ต้องล็อกอิน LINE ก่อน ระบบกำลังพาไปหน้าล็อกอิน',
+    DUPLICATE_NICKNAME: DUP_NICK_TH,
+    // R3-AA ตัวขนส่ง fetch (หน้า GitHub Pages): หมดเวลา / ตอบกลับผิดรูปแบบ / ไม่ได้ตั้งที่อยู่เซิร์ฟเวอร์
+    TIMEOUT: 'เซิร์ฟเวอร์ตอบช้าเกินไป • ไม่แน่ใจว่าบันทึกแล้วหรือยัง กด "ลองอีกครั้ง" ได้ ระบบไม่บันทึกซ้ำ',
+    TIMEOUT_READ: 'เซิร์ฟเวอร์ตอบช้าเกินไป ตรวจสัญญาณเน็ตแล้วกด "ลองอีกครั้ง"',
+    BAD_RESPONSE: 'เซิร์ฟเวอร์ตอบกลับไม่ถูกต้อง ลองใหม่อีกครั้ง (ถ้ายังไม่ได้ แจ้งผู้ดูแลก๊วน)',
+    // R3-AA รหัสของชั้น doPost (contracts.md R3-AA ข้อ 2)
+    SERVER_ERROR: 'ระบบขัดข้องชั่วคราว ลองใหม่อีกครั้ง (ถ้ายังไม่ได้ แจ้งผู้ดูแลก๊วน)',
+    BODY_TOO_LARGE: 'ข้อมูลที่ส่งใหญ่เกินไป (รูปสลิปต้องไม่เกิน 2 MB)',
+    BAD_JSON: 'ส่งข้อมูลไม่สำเร็จ (รูปแบบข้อมูลผิด) ลองโหลดหน้านี้ใหม่',
+    BAD_REQUEST: 'คำขอไม่ถูกต้อง ลองโหลดหน้านี้ใหม่',
+    UNKNOWN_OP: 'หน้าเว็บรุ่นนี้ไม่ตรงกับเซิร์ฟเวอร์ ลองโหลดหน้านี้ใหม่ (ถ้ายังไม่ได้ แจ้งผู้ดูแลก๊วน)',
+    API_NOT_CONFIGURED: 'ระบบยังไม่ได้ตั้งค่าที่อยู่เซิร์ฟเวอร์ของหน้าเว็บ แจ้งผู้ดูแลก๊วน'
+  };
+  function describeError(res) {
+    if (!res) return 'เกิดข้อผิดพลาด';
+    var head = ADJUST_ONLY[res.code] ? ADJUST_TH[res.code] : res.message || CODE_TH[res.code] || ('ทำรายการไม่สำเร็จ (' + res.code + ')');
+    if (CODE_TH[res.code] && res.message && res.message !== CODE_TH[res.code] && /STALE|NETWORK|LOCK/.test(res.code)) head = CODE_TH[res.code];
+    var errs = (res.errors || []).map(function (e) { return e.message; }).filter(Boolean);
+    var w = (res.warnings || []).map(function (e) { return e.message; }).filter(Boolean);
+    return userTerms(head + (errs.length ? ': ' + errs.slice(0, 4).join(' • ') : '') + (w.length ? ': ' + w.slice(0, 3).join(' • ') : ''));
+  }
+  /** R3-G: คำที่ผู้ใช้เห็น "ตรึงบิล" → "เช็คบิล" (รวมข้อความจากเซิร์ฟเวอร์; ชื่อคำสั่ง freezeBills คงเดิม) */
+  // ชั้นกันพลาด: ตัดรหัสข้อตัดสิน/รายงานภายใน เช่น "(R3-A)", "(R2-4, R3-B)", "QA-27" ไม่ให้ถึงจอ (รหัสสมาชิก M001/เกม G0013 ไม่โดน)
+  var INTERNAL_REF = /\s*[(（]\s*(?:R\d+-[A-Za-z0-9]{1,3}|QA-\d+)(?:\s*[,/、]\s*(?:R\d+-[A-Za-z0-9]{1,3}|QA-\d+))*\s*[)）]|\s*\b(?:R\d+-[A-Z0-9]{1,3}|QA-\d+)\b/g;
+  function userTerms(s) {
+    return String(s).replace(INTERNAL_REF, '').replace(/บิล(รอบนี้)?(ถูก)?ตรึงแล้ว/g, 'รอบนี้เช็คบิลแล้ว').replace(/ตรึงบิล/g, 'เช็คบิล').replace(/(ถูก)?ตรึงแล้ว/g, 'เช็คบิลแล้ว').replace(/ตรึง/g, 'เช็คบิล');
+  }
+  function errorKind(res) { return res ? CODE_KIND[res.code] || 'invalid' : 'invalid'; }
+
+  /** คำสั่งที่ต้องมี sessionId ใน payload (adapter ใส่ให้ถ้าหน้าจอไม่ส่ง) */
+  var NEEDS_SESSION = { setRest: 1, clearRest: 1, markLeft: 1, markArrived: 1, saveProgram: 1, savePrefs: 1, waiveCondition: 1, unwaiveCondition: 1,
+    setOrganizerBan: 1, recordDrink: 1, freezeBills: 1, setSessionPrices: 1, submitSlip: 1, addDrinkItem: 1, updateDrinkItem: 1, removeDrinkItem: 1, issueBillExtras: 1, setSessionCashier: 1,
+    freezeMyBill: 1 };
+  var COMMANDS = ['setRest', 'clearRest', 'markLeft', 'markArrived', 'saveProgram', 'editQueuedGame', 'removeQueuedGame', 'moveQueuedGame', 'callToCourt',
+    'startGame', 'finishGame', 'editResult', 'cancelGame', 'fillVacancy', 'savePrefs', 'waiveCondition', 'unwaiveCondition', 'setOrganizerBan',
+    'recordShuttles', 'recordDrink', 'freezeBills', 'setSessionPrices', 'registerMember', 'confirmLevel', 'submitSlip', 'confirmPayment', 'rejectPayment',
+    // R3-F (contracts.md): ยืนยัน / ล้างจำนวนลูกต่อเกม (ไม่มีช่องเหตุผล server บันทึก audit เอง) + รายการเครื่องดื่ม
+    'confirmShuttles', 'clearShuttles', 'addDrinkItem', 'updateDrinkItem', 'removeDrinkItem',
+    // R3-I (contracts.md): ออกรายการเพิ่มเติมให้คนที่เช็คบิลแล้วลงตีต่อ (คนเก็บเงินของรอบ)
+    'issueBillExtras',
+    // R3-J (contracts.md): ปรับปรุงบิลจากการแก้จำนวนลูกของเกมที่อยู่ในบิลแล้ว + บันทึกว่าคืนเงินที่เก็บเกินแล้ว (คนเก็บเงินของรอบเท่านั้น)
+    'adjustGameShuttles', 'markRefunded',
+    // R3-L (contracts.md): แก้ / ลบ (เก็บประวัติ) รายการเครื่องดื่มที่ลงไว้ — คนเก็บเงินของรอบ, sessionId มาจากแถว Drinks
+    'updateDrink', 'voidDrink',
+    // R3-M Q14 (contracts.md): แอดมินตั้งคนเก็บเงินของรอบ (จำไว้รอบถัดไป)
+    'setSessionCashier',
+    // R3-T (contracts.md): สมาชิกเช็คบิลของตนเอง — ส่งแค่ sessionId (memberId มาจากตัวตนฝั่งเซิร์ฟเวอร์เท่านั้น)
+    // เช็คบิลรายคนของคนเก็บเงิน = freezeBills{sessionId, memberId} (คำสั่งเดิม)
+    'freezeMyBill'];
+
+  function createAdapter(opts) {
+    opts = opts || {};
+    var modules = opts.modules || {};
+    var levels = opts.levels || dep('BadmintonLevels', '../../shared/levels.js');
+    var M = modules.matching || dep('BadmintonMatching', '../../matching/matching.js');
+    var BL = modules.billing || dep('BadmintonBilling', '../../billing/billing.js');
+    var nowFn = opts.now || function () { return Date.now(); };
+    var random = opts.random || Math.random;
+    var delayRange = opts.delayMs || [120, 380];
+    var sleep = opts.sleep || function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+    /**
+     * R3-Y โหมดจริง: opts.gas = { idToken(): string|Promise<string|null>, run?(): google.script.run, onUnauthenticated?(res) }
+     *  ทุกคำสั่ง → google.script.run.apiExecute({commandId, auth:{idToken}, action, payload})
+     *  ทุกมุมมอง → google.script.run.apiView(name, [{idToken}, ...args]) — ไม่สร้างเซิร์ฟเวอร์จำลอง ไม่ใช้ข้อมูลสมมติ
+     * โหมดต้นแบบ: backend = เซิร์ฟเวอร์จำลองในเครื่อง (opts.backend หรือ BadmintonLocalBackend ที่หน้าต้นแบบโหลดไว้ / Node: local-backend.js)
+     */
+    var gas = opts.gas || null;
+    function localBackendFactory() {
+      if (G && G.BadmintonLocalBackend) return G.BadmintonLocalBackend;
+      if (typeof require === 'function') { try { return require('./local-backend.js'); } catch (e) { return null; } }
+      return null;
+    }
+    var backend = null;
+    if (!gas) {
+      var Backend = opts.backend ? null : localBackendFactory();
+      if (!opts.backend && !Backend) throw new Error('ไม่ได้โหลดเซิร์ฟเวอร์จำลองของต้นแบบ (ต้องส่ง opts.backend หรือ opts.gas)');
+      backend = opts.backend || Backend.create({ state: opts.initialState, snapshot: opts.snapshot, now: nowFn, matching: M, billing: BL });
+    }
+    var SID = backend ? backend.sessionId : null; // โหมดจริง: ได้จาก sessionInfo ของเซิร์ฟเวอร์ (sidP)
+    var sim = { offline: false, randomConflict: false, slow: false };
+    var calls = []; // บันทึกคำขอที่ส่งถึงเซิร์ฟเวอร์ (ใช้ทดสอบ adapter↔server)
+
+    function authOf(actor) {
+      if (actor && actor.memberId) return { memberId: actor.memberId };
+      if (actor && actor.lineUserId) return { lineUserId: actor.lineUserId };
+      return null;
+    }
+    var cidN = 0;
+    function newCid() { cidN += 1; return 'C' + nowFn().toString(36) + '-' + cidN + '-' + Math.floor(random() * 1e6).toString(36); }
+    function netError() { return { ok: false, code: 'NETWORK', message: CODE_TH.NETWORK }; }
+    function net(fn, isMutation) {
+      return function () {
+        var args = arguments;
+        // โหมดจริง: ไม่หน่วงเวลา/ไม่สุ่มชนกัน; ข้อผิดพลาดที่ไม่คาด (เช่นหน้าเว็บล่ม) = เน็ตหลุด ยังไม่บันทึก
+        if (gas) {
+          return Promise.resolve().then(function () { return sim.offline ? netError() : fn.apply(null, args); })
+            .then(function (r) { return clone(r); }, function () { return netError(); });
+        }
+        var d = delayRange[0] + Math.floor(random() * (delayRange[1] - delayRange[0] + 1));
+        return Promise.resolve(sleep(sim.slow ? d * 6 : d)).then(function () {
+          if (sim.offline) return netError();
+          if (isMutation && sim.randomConflict && random() < 0.5) return { ok: false, code: 'STALE_VERSION', message: CODE_TH.STALE_VERSION, simulated: true };
+          return Promise.resolve(fn.apply(null, args)).then(clone);
+        });
+      };
+    }
+    function send(action, actor, payload) {
+      payload = Object.assign({}, payload || {});
+      var cid = payload.commandId || payload.requestId || newCid();
+      delete payload.commandId; delete payload.requestId;
+      if (NEEDS_SESSION[action] && payload.sessionId == null) payload.sessionId = SID;
+      var req = { action: action, commandId: cid, auth: authOf(actor), payload: payload, source: 'web' };
+      calls.push(clone(req));
+      return backend.execute(req, nowFn());
+    }
+    function read(name, actor, a1, a2) { return backend.read(name, authOf(actor), a1, a2); }
+
+    // ---------------- R3-Y ตัวขนส่งโหมดจริง (google.script.run) — ทุกฟังก์ชันคืน Promise เสมอ ไม่ reject
+    var LOGIN_REQUIRED = { ok: false, code: 'LOGIN_REQUIRED', message: 'ต้องล็อกอิน LINE ก่อน ระบบกำลังพาไปหน้าล็อกอิน' };
+    /** เรียกฟังก์ชันฝั่ง Apps Script: args = อาร์กิวเมนต์ตามลำดับ; สำเร็จ = ผลของเซิร์ฟเวอร์, ล้ม (เน็ต/สคริปต์ล่ม) = NETWORK
+     *  R3-AA: gas.transport === 'fetch' → POST JSON ไป gas.apiUrl (หน้า GitHub Pages) แทน google.script.run — ผลเท่ากันทุกคำสั่ง/มุมมอง */
+    function gasCall(fnName, args) {
+      if (gas.transport === 'fetch') return fetchCall(fnName, args);
+      return new Promise(function (resolve) {
+        var run = typeof gas.run === 'function' ? gas.run() : G.google && G.google.script && G.google.script.run;
+        if (!run) { resolve(netError()); return; }
+        var r = run.withSuccessHandler(function (x) { resolve(x && typeof x === 'object' ? x : { ok: false, code: 'BAD_RESPONSE', message: 'เซิร์ฟเวอร์ตอบกลับไม่ถูกต้อง ลองใหม่อีกครั้ง' }); })
+          .withFailureHandler(function () { resolve(netError()); });
+        if (typeof r[fnName] !== 'function') { resolve(netError()); return; }
+        r[fnName].apply(r, args);
+      });
+    }
+
+    // ---------------- R3-AA ตัวขนส่ง fetch (หน้าเว็บ static บน GitHub Pages → Apps Script /exec doPost) — docs/contracts.md "R3-AA"
+    // body = สตริง JSON { op, ...ช่องตามสัญญาเดิม }:
+    //   execute    { op, action, commandId, auth:{idToken}, payload }   (= apiExecute(request))
+    //   view       { op, name, args:[{idToken}, ...] }                  (= apiView(name, args))
+    //   uploadSlip { op, commandId, auth:{idToken}, payload }           (= apiUploadSlip(request))
+    //   slipImage  { op, auth:{idToken}, payload }                      (= apiSlipImage(request))
+    // fetch(apiUrl, {method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body, redirect:'follow'}) — header นี้ตัวเดียว (simple request ไม่มี preflight)
+    //   ไม่ใส่ credentials / mode:'no-cors'; token อยู่ใน body.auth เท่านั้น ไม่อยู่ใน URL; ไม่ log body
+    // ผล: HTTP 200 เสมอ → อ่าน res.text() แล้ว JSON.parse เอง; parse ไม่ได้ (หน้า HTML error/โควตา/deploy ผิด) = SERVER_ERROR
+    // หมดเวลา (หัวหน้าทีมตัดสิน): 30 วิ, สลิป 60 วิ — อ่าน (view) ลองซ้ำอัตโนมัติ 1 ครั้งเมื่อเน็ตหลุด/หมดเวลา;
+    //   คำสั่ง (execute/uploadSlip) ไม่ส่งซ้ำเอง: ตอบ TIMEOUT "ไม่แน่ใจว่าบันทึกแล้ว" → ผู้ใช้กด "ลองอีกครั้ง" ใช้ commandId เดิม เซิร์ฟเวอร์บันทึกครั้งเดียว
+    // กดซ้ำระหว่างรอ (commandId เดิม) = ใช้คำขอเดิม ไม่ POST ซ้ำ
+    var FETCH_OP = { apiExecute: 'execute', apiView: 'view', apiUploadSlip: 'uploadSlip', apiSlipImage: 'slipImage' };
+    var FETCH_TIMEOUT_MS = 30000, FETCH_UPLOAD_TIMEOUT_MS = 60000;
+    var inflight = {};
+    function fetchBody(fnName, args) {
+      var op = FETCH_OP[fnName];
+      if (!op) return null;
+      if (op === 'view') return { op: op, name: args[0], args: args[1] };
+      var r = args[0] || {}, b = { op: op };
+      ['action', 'commandId', 'auth', 'payload'].forEach(function (k) { if (r[k] !== undefined) b[k] = r[k]; });
+      return b;
+    }
+    function timeoutError(op) {
+      var mut = op === 'execute' || op === 'uploadSlip';
+      return { ok: false, code: 'TIMEOUT', message: mut ? CODE_TH.TIMEOUT : CODE_TH.TIMEOUT_READ };
+    }
+    function serverError() { return { ok: false, code: 'SERVER_ERROR', message: CODE_TH.SERVER_ERROR }; }
+    function fetchOnce(f, url, body, text) {
+      var ms = +(body.op === 'uploadSlip' ? gas.uploadTimeoutMs || FETCH_UPLOAD_TIMEOUT_MS : gas.timeoutMs || FETCH_TIMEOUT_MS);
+      return new Promise(function (resolve) {
+        var done = false, ctl = null, timer;
+        function finish(x) { if (done) return; done = true; clearTimeout(timer); resolve(x); }
+        try { ctl = typeof G.AbortController === 'function' ? new G.AbortController() : null; } catch (e) { ctl = null; }
+        timer = setTimeout(function () { try { if (ctl) ctl.abort(); } catch (e) { /* ignore */ } finish(timeoutError(body.op)); }, ms);
+        var init = { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: text, redirect: 'follow' };
+        if (ctl) init.signal = ctl.signal;
+        Promise.resolve().then(function () { return f(url, init); }).then(function (res) {
+          var st = res ? +res.status : 0;
+          // GAS ตอบ 200 เสมอ: ไม่มีสถานะ/5xx = เซิร์ฟเวอร์ล่ม/เน็ต (NETWORK), สถานะอื่น = SERVER_ERROR
+          if (!res || !(st >= 200 && st < 300)) return finish(!st || st >= 500 ? netError() : serverError());
+          return Promise.resolve(res.text()).then(function (t) {
+            var x; try { x = JSON.parse(t); } catch (e) { x = null; }
+            finish(x && typeof x === 'object' && !Array.isArray(x) ? x : serverError());
+          });
+        }).then(null, function () { finish(netError()); });
+      });
+    }
+    function fetchCall(fnName, args) {
+      var body = fetchBody(fnName, args);
+      if (!body) return Promise.resolve(netError());
+      var url = typeof gas.apiUrl === 'string' ? gas.apiUrl.trim() : '';
+      if (!/^https:\/\/[^\s]+$/.test(url)) return Promise.resolve({ ok: false, code: 'API_NOT_CONFIGURED', message: CODE_TH.API_NOT_CONFIGURED });
+      var f = typeof gas.fetch === 'function' ? gas.fetch : (typeof G.fetch === 'function' ? G.fetch.bind(G) : null);
+      if (!f) return Promise.resolve(netError());
+      var text;
+      try { text = JSON.stringify(body); } catch (e) { return Promise.resolve({ ok: false, code: 'BAD_REQUEST', message: CODE_TH.BAD_REQUEST }); }
+      var key = body.commandId ? body.op + '|' + body.commandId : null;
+      if (key && inflight[key]) return inflight[key];
+      var p = fetchOnce(f, url, body, text);
+      if (body.op === 'view') p = p.then(function (r) { return r && (r.code === 'NETWORK' || r.code === 'TIMEOUT') ? fetchOnce(f, url, body, text) : r; });
+      if (key) { inflight[key] = p; p.then(function () { delete inflight[key]; }); }
+      return p;
+    }
+
+    function gasToken() {
+      return Promise.resolve().then(function () { return typeof gas.idToken === 'function' ? gas.idToken() : null; })
+        .then(function (t) { return typeof t === 'string' && t ? t : null; }, function () { return null; });
+    }
+    /** ส่ง idToken LIFF ทุกครั้ง; ไม่มี token = LOGIN_REQUIRED (ไม่ส่งถึงเซิร์ฟเวอร์); เซิร์ฟเวอร์ตอบ UNAUTHENTICATED (token เสีย/หมดอายุ) → แจ้ง gas.onUnauthenticated (ล็อกอินใหม่)
+     *  NOT_REGISTERED (token ผ่านแต่ยังไม่สมัคร) ไม่แจ้ง — หน้าจอพาไปหน้าสมัครเอง */
+    function withToken(fn) {
+      return gasToken().then(function (t) {
+        if (!t) return clone(LOGIN_REQUIRED);
+        return fn(t).then(function (res) {
+          if (res && res.code === 'UNAUTHENTICATED' && typeof gas.onUnauthenticated === 'function') { try { gas.onUnauthenticated(res); } catch (e) { /* ignore */ } }
+          return res;
+        });
+      });
+    }
+    function argList(a) {
+      var out = Array.prototype.slice.call(a).map(function (x) { return x === undefined ? null : x; });
+      while (out.length && out[out.length - 1] === null) out.pop();
+      return out;
+    }
+    /** อ่าน read model: ต้นแบบ = เซิร์ฟเวอร์จำลอง (sync ห่อ Promise), จริง = apiView(name, [{idToken}, ...]) */
+    function readP(name, actor, a1, a2) {
+      if (!gas) return Promise.resolve(read(name, actor, a1, a2));
+      var rest = argList([a1, a2]);
+      return withToken(function (t) { return gasCall('apiView', [name, [{ idToken: t }].concat(rest)]); });
+    }
+    /** รหัสรอบปัจจุบัน: ต้นแบบรู้ตั้งแต่สร้าง; จริง = sessionInfo ของเซิร์ฟเวอร์ (จำไว้) */
+    function sidP() {
+      if (!gas || SID) return Promise.resolve(SID);
+      return readP('sessionInfo', null).then(function (r) { if (r && r.ok && r.data && r.data.sessionId) SID = r.data.sessionId; return SID; });
+    }
+    /** QA-57: commandId ของคำสั่งที่ยังไม่รู้ผล ตาม action + เนื้อหา (ไม่รวม commandId) */
+    var unsureCid = {};
+    function stableJson(x) {
+      if (x === null || typeof x !== 'object') return JSON.stringify(x === undefined ? null : x);
+      if (Array.isArray(x)) return '[' + x.map(stableJson).join(',') + ']';
+      return '{' + Object.keys(x).sort().filter(function (k) { return x[k] !== undefined; })
+        .map(function (k) { return JSON.stringify(k) + ':' + stableJson(x[k]); }).join(',') + '}';
+    }
+    /** ส่งคำสั่ง: ต้นแบบ = send เดิม, จริง = apiExecute (ไม่ส่ง source — เซิร์ฟเวอร์ตั้งเอง) */
+    function sendP(action, actor, payload) {
+      if (!gas) return Promise.resolve(send(action, actor, payload));
+      payload = Object.assign({}, payload || {});
+      var cid = payload.commandId || payload.requestId || newCid();
+      delete payload.commandId; delete payload.requestId;
+      var need = NEEDS_SESSION[action] && payload.sessionId == null;
+      return (need ? sidP() : Promise.resolve(SID)).then(function (sid) {
+        if (need && sid) payload.sessionId = sid;
+        // QA-57 / คำตัดสิน 55: คำสั่งเดียวกัน (action + เนื้อหาเดิม) ที่ยังไม่รู้ผล (TIMEOUT/NETWORK) → ใช้ commandId เดิมเสมอ
+        // ไม่ว่าจะกด "ลองอีกครั้ง" หรือกดปุ่มเดิมในฟอร์ม (หน้าจอสร้าง commandId ใหม่ทุกครั้งที่กด) จนกว่าจะได้ผลแน่นอน; แก้ค่าในฟอร์ม = เนื้อหาเปลี่ยน = commandId ใหม่
+        var sig = action + '|' + stableJson(payload);
+        if (unsureCid[sig]) cid = unsureCid[sig];
+        calls.push({ action: action, commandId: cid, payload: clone(payload), source: 'gas' });
+        return withToken(function (t) { return gasCall('apiExecute', [{ commandId: cid, auth: { idToken: t }, action: action, payload: payload }]); })
+          .then(function (res) {
+            var c = res && res.code;
+            if (c === 'TIMEOUT' || c === 'NETWORK') unsureCid[sig] = cid;
+            else if (c !== 'LOGIN_REQUIRED' && c !== 'API_NOT_CONFIGURED') delete unsureCid[sig]; // ยังไม่ได้ส่ง = คงสถานะเดิม; ได้คำตอบแน่นอนจากเซิร์ฟเวอร์ = ล้าง
+            return res;
+          });
+      });
+    }
+
+    var api = {};
+    COMMANDS.forEach(function (a) { api[a] = net(function (actor, payload) { return sendP(a, actor, payload); }, true); });
+    // ความเข้ากันได้กับรุ่นก่อน: setRest({resting:false}) = clearRest
+    api.setRest = net(function (actor, payload) {
+      var p = Object.assign({}, payload || {}), resting = p.resting; delete p.resting;
+      return sendP(resting === false ? 'clearRest' : 'setRest', actor, p);
+    }, true);
+
+    /**
+     * R3-X: อัปโหลดรูปสลิป (หน้าจอย่อ/แปลงเป็น JPEG แล้ว) → { ok, data:{ slipFileRef } } แล้วหน้าจอส่ง submitSlip({billId, billVersion, slipFileRef}) ต่อ
+     *  ระบบจริง (opts.gas): google.script.run.apiUploadSlip({commandId, auth:{idToken}, payload:{billId, mimeType, dataBase64}})
+     *  ต้นแบบ: backend.uploadSlip ตรวจเงื่อนไขเดียวกับสัญญา แล้วคืนรหัสไฟล์สมมติตาม payload.scenario (ช่องนี้ใช้เฉพาะต้นแบบ ไม่ส่งถึง GAS)
+     *  ไม่เก็บ base64 ในบันทึกคำขอ (calls) — จดแค่ขนาด
+     */
+    api.uploadSlip = function (actor, payload) {
+      payload = payload || {};
+      var cid = payload.commandId || newCid();
+      var body = { billId: payload.billId, mimeType: payload.mimeType, dataBase64: payload.dataBase64 };
+      if (gas) {
+        if (sim.offline) return Promise.resolve({ ok: false, code: 'NETWORK', message: CODE_TH.NETWORK });
+        calls.push({ action: 'uploadSlip', commandId: cid, payload: { billId: body.billId, mimeType: body.mimeType, base64Length: (body.dataBase64 || '').length }, source: 'gas' });
+        return withToken(function (t) { return gasCall('apiUploadSlip', [{ commandId: cid, auth: { idToken: t }, payload: body }]); });
+      }
+      return net(function () {
+        calls.push({ action: 'uploadSlip', commandId: cid, auth: authOf(actor), payload: { billId: body.billId, mimeType: body.mimeType, base64Length: (body.dataBase64 || '').length }, source: 'web' });
+        return backend.uploadSlip({ commandId: cid, auth: authOf(actor), payload: body }, payload.scenario || 'ok');
+      }, true)();
+    };
+
+    /**
+     * R3-X 3.1: เปิดดูรูปสลิป (เจ้าของบิล / คนเก็บเงินของรอบ — เซิร์ฟเวอร์ตรวจ slip.view) → { ok, data:{ mimeType, dataBase64 } }
+     *  ระบบจริง: google.script.run.apiSlipImage({auth:{idToken}, payload:{paymentId}}); ต้นแบบ: service.slipImage กับที่เก็บจำลอง
+     *  ผลไม่ถูกเก็บไว้ที่ใด (หน้าจอแสดงเป็น data URL ในหน้าต่างดูภาพแล้วทิ้ง)
+     */
+    api.slipImage = function (actor, payload) {
+      var body = { paymentId: payload && payload.paymentId };
+      if (gas) {
+        if (sim.offline) return Promise.resolve({ ok: false, code: 'NETWORK', message: CODE_TH.NETWORK });
+        return withToken(function (t) { return gasCall('apiSlipImage', [{ auth: { idToken: t }, payload: body }]); });
+      }
+      return net(function () { return backend.slipImage(authOf(actor), body); })();
+    };
+
+    // ---------------- read model ของเซิร์ฟเวอร์ (ส่งตรง)
+    // R3-Y: ทุกตัวผ่าน readP (ต้นแบบ = เซิร์ฟเวอร์จำลอง, จริง = apiView) และ sidP (รหัสรอบ)
+    /** ตัวช่วย: อ่านมุมมองที่ต้องใช้รหัสรอบ */
+    function readS(name, actor, extra) { return sidP().then(function () { return extra ? extra(SID) : readP(name, actor, SID); }); }
+    api.session = net(function (actor) {
+      return readP('sessionInfo', actor).then(function (r) { if (gas && r && r.ok && r.data && r.data.sessionId) SID = r.data.sessionId; return r; });
+    });
+    api.programView = net(function (actor) { return readS('programView', actor); });
+    api.historicalMatches = net(function (actor, p) { return readP('historicalMatches', actor, p && p.dateBkk ? { dateBkk: p.dateBkk } : {}); });
+    api.tableScore = net(function (actor, p) { return readS('tableScore', actor, function (s) { return readP('tableScore', actor, p && p.scope === 'today' ? { sessionId: s } : {}); }); });
+    api.matchingView = net(function (actor) { return readS('matchingView', actor); });
+    api.prefsView = net(function (actor, p) { return readS('prefsView', actor, function (s) { return readP('prefsView', actor, (p && p.memberId) || (actor && actor.memberId), s); }); });
+    api.billsView = net(function (actor) { return readS('billsView', actor); });
+    api.getBills = api.billsView; // ชื่อเดิม
+    api.cashierView = net(function (actor) { return readS('cashierView', actor).then(function (r) { return r.ok ? { ok: true, data: normCash(r.data) } : r; }); });
+    api.pendingLevels = net(function (actor) { return readP('pendingLevels', actor); });
+    api.myProfile = net(function (actor) { return readP('myProfile', actor); });
+    /** R3-J: ดูยอดปรับปรุงก่อนยืนยัน (อ่านอย่างเดียว ไม่บันทึก) — ยอดทั้งหมดจากเซิร์ฟเวอร์/billing ไม่คำนวณที่หน้าจอ */
+    api.previewShuttleAdjustment = net(function (actor, p) { p = p || {}; return readP('previewShuttleAdjustment', actor, { gameId: p.gameId, shuttles: p.shuttles }); });
+
+    // ---------------- ประกอบหน้า (จาก read model เท่านั้น)
+    function person(p) { return p ? { memberId: p.memberId, nickname: p.nickname, level: p.level } : null; }
+    function ids(team) { return (team || []).map(function (p) { return p && p.memberId || null; }); }
+    /** R3-Y: หน้าประกอบจากหลายมุมมอง — อ่านพร้อมกัน (โหมดจริงลดเวลารอ) ต้นแบบลำดับการอ่านเหมือนเดิม */
+    function pageProgram(actor) {
+      return sidP().then(function () { return Promise.all([readP('programView', actor, SID), readP('matchingView', actor, SID)]); })
+        .then(function (rs) { return buildProgram(rs[0], rs[1]); });
+    }
+    function buildProgram(pv, mv) {
+      if (!pv.ok) return pv;
+      var d = pv.data, busy = {};
+      d.courts.forEach(function (c) { ids(c.teamA).concat(ids(c.teamB)).forEach(function (id) { if (id) busy[id] = c.courtId; }); });
+      var out = { sessionId: d.sessionId, queueVersion: d.queueVersion, max: d.maxQueue || QUEUE_MAX, myQueueNumbers: d.myQueueNumbers || [], myStatus: d.myStatus,
+        nextGameId: d.nextGameId === undefined ? undefined : d.nextGameId, myCourt: d.myCourt || null, // R3-W / QA-45/46
+        courts: d.courts.map(function (c) {
+          return { courtId: c.courtId, status: c.status, statusText: c.statusText, gameId: c.gameId, gameSeq: c.gameSeq == null ? null : c.gameSeq, needsReplacement: !!c.needsReplacement,
+            teamA: (c.teamA || []).map(person), teamB: (c.teamB || []).map(person) };
+        }),
+        queue: d.queue.map(function (q) {
+          var all = ids(q.teamA).concat(ids(q.teamB));
+          return { position: q.position, gameId: q.gameId, gameSeq: q.gameSeq == null ? null : q.gameSeq, statusText: q.statusText, label: q.label, needsReplacement: !!q.needsReplacement, isMine: !!q.isMine,
+            teamA: q.teamA.map(person), teamB: q.teamB.map(person), sumA: q.sumA, sumB: q.sumB, delta: q.delta,
+            waitingForPlayers: all.some(function (id) { return id && busy[id]; }) };
+        }), roster: null };
+      // ดูแลสมาชิก (พัก/กลับมาเล่นแทน): ผู้จัดของรอบเท่านั้น (R3-A) — ใช้ matchingView ซึ่งเซิร์ฟเวอร์ส่งให้ผู้จัดเท่านั้น
+      if (mv && mv.ok) out.roster = mv.data.players.map(function (x) { return { memberId: x.memberId, nickname: x.nickname, level: x.level, status: x.status, restPending: !!x.restPending }; })
+        .sort(function (a, b) { return a.memberId < b.memberId ? -1 : 1; });
+      return { ok: true, data: out };
+    }
+    function pageHistory(actor, p) {
+      var wantDay = !!(p && /^\d{4}-\d{2}-\d{2}$/.test(p.dateBkk || ''));
+      return Promise.all([readP('historicalMatches', actor, {}), wantDay ? readP('historicalMatches', actor, { dateBkk: p.dateBkk }) : null])
+        .then(function (rs) { return buildHistory(rs[0], rs[1]); });
+    }
+    function buildHistory(all, day) {
+      if (!all.ok) return all;
+      var counts = {};
+      all.data.games.forEach(function (g) { counts[g.dateBkk] = (counts[g.dateBkk] || 0) + 1; });
+      var out = { date: null, today: dateKey(nowFn()), games: all.data.games, summary: null, prevDate: null, nextDate: null,
+        datesWithGames: Object.keys(counts).sort().map(function (k) { return { date: k, games: counts[k] }; }) };
+      if (day) {
+        if (!day.ok) return day;
+        out.date = day.data.date; out.games = day.data.games; out.summary = day.data.summary; out.prevDate = day.data.prevDate; out.nextDate = day.data.nextDate;
+      }
+      return { ok: true, data: out };
+    }
+    function pageTable(actor, p) {
+      p = p || {};
+      return sidP().then(function () {
+        var filter = p.scope === 'today' ? { sessionId: SID } : {};
+        var h2hWanted = !!(p.otherId && actor && p.otherId !== actor.memberId);
+        return Promise.all([readP('tableScore', actor, filter), readP('historicalMatches', actor, {}),
+          h2hWanted ? readP('headToHead', actor, p.otherId, filter) : null, readP('sessionInfo', actor)]);
+      }).then(function (rs) { return buildTable(actor, p, rs[0], rs[1], rs[2], rs[3]); });
+    }
+    function buildTable(actor, p, ts, hm, r, si) {
+      if (!ts.ok) return ts;
+      if (!hm.ok) return hm;
+      var byId = {}, names = {};
+      hm.data.games.forEach(function (g) { byId[g.gameId] = g; g.teamA.concat(g.teamB).forEach(function (x) { if (x) names[x.memberId] = x.nickname; }); });
+      var my = ts.data.myStats, games = my.games.map(function (x) {
+        var g = byId[x.gameId] || {};
+        // QA-36: เวลาเริ่มเกมจาก historicalMatches (ผลเกมสาธารณะ) — ไม่มี = null (หน้าจอใช้เวลาจบ)
+        var st = x.startedAt != null ? x.startedAt : g.startedAt != null ? g.startedAt : null;
+        return { gameId: x.gameId, endedAt: x.endedAt, startedAt: st, dateBkk: x.dateBkk, myTeam: x.team, result: x.result, setScore: x.setScore, outcome: x.outcome, points: x.points,
+          courtId: g.courtId || null, teamA: g.teamA || [], teamB: g.teamB || [], gameSeq: x.gameSeq != null ? x.gameSeq : g.gameSeq != null ? g.gameSeq : null };
+      });
+      var h2h = null;
+      if (r) {
+        if (r.ok) {
+          h2h = { otherId: p.otherId };
+          ['asOpponents', 'asTeammates'].forEach(function (k) {
+            var b = r.data[k];
+            h2h[k] = { played: b.played, win: b.win, draw: b.draw, loss: b.loss, games: (b.games || []).map(function (x) {
+              var ss = levels.setScore(x.result); return { gameId: x.gameId, endedAt: x.endedAt, startedAt: x.startedAt != null ? x.startedAt : (byId[x.gameId] || {}).startedAt || null, outcome: x.outcome, setScore: ss ? ss.text : '' }; }) };
+          });
+        }
+      }
+      // R3-C/R3-M: ระดับที่ยังรอยืนยันไม่แสดงเป็นระดับจริง — ใช้ levelStatus ของแถวถ้าเซิร์ฟเวอร์ส่ง ไม่ส่งใช้รายชื่อสาธารณะ (sessionInfo.members)
+      var lst = {};
+      if (si && si.ok) (si.data.members || []).forEach(function (m) { lst[m.memberId] = m.levelStatus; });
+      var rows = ts.data.rows.map(function (r) {
+        var pend = (r.levelStatus || lst[r.memberId]) === 'pending', x = clone(r);
+        if (pend) x.level = null; x.levelPending = pend; return x;
+      });
+      return { ok: true, data: { scope: p.scope === 'today' ? 'today' : 'all', rows: rows, names: names,
+        // R3-Q: คู่แข่งที่ฉันชนะ/แพ้บ่อย (ทุกรอบ ของผู้ขอเท่านั้น) • R3-R: คู่ที่ชนะมากที่สุด (ตามตัวกรองตาราง) — ไม่มีจากเซิร์ฟเวอร์ = ว่าง
+        myStats: { memberId: actor.memberId, summary: my.summary, games: games, h2h: h2h,
+          rivals: { beatMost: ((my.rivals || {}).beatMost || []).slice(0, 10), lostMost: ((my.rivals || {}).lostMost || []).slice(0, 10) } },
+        topPairs: (ts.data.topPairs || []).slice(0, 10),
+        notes: { winRate: 'สูตรอัตราชนะยังไม่ยืนยัน (Q11)', tieBreak: 'คะแนนเท่ากัน เรียงตามชนะมากก่อน แล้วระดับมือสูงก่อน' } } };
+    }
+
+    // ---------------- Matching (ผู้จัด): matchingView + queueDetail ของเซิร์ฟเวอร์ → แบบจำลองสำหรับเครื่องมือจัดคู่
+    function condList(pr) {
+      if (!pr) return [];
+      var o = [];
+      ['mixed', 'heavy', 'control', 'controlled'].forEach(function (c) { if (pr[c]) o.push(c); });
+      if (pr.likeIds && pr.likeIds.length) o.push('like');
+      if (pr.dislikeIds && pr.dislikeIds.length) o.push('dislike');
+      return o;
+    }
+    function shapeReadiness(r) {
+      var codes = (r.errors || []).map(function (e) { return e.code; });
+      var msg = (r.errors || []).map(function (e) { return e.message; }).join(' • ');
+      var st = r.callable ? 'ready' : codes.indexOf('INCOMPLETE') !== -1 || codes.indexOf('RESTING') !== -1 || codes.indexOf('LEFT') !== -1 ? 'vacancy'
+        : codes.indexOf('BUSY_ELSEWHERE') !== -1 ? 'waiting' : codes.indexOf('REST_GAP') !== -1 ? 'restRound' : 'blocked';
+      return { state: st, message: r.callable ? 'พร้อมเรียก' + (r.restGap && r.restGap.waivedForShortage ? ' (คนพร้อมไม่พอสำหรับเว้นรอบ)' : '') : msg };
+    }
+    function buildMatching(mvData, qdData) {
+      var now = nowFn(), cs = mvData.callSeq || 0;
+      var prefs = mvData.prefs || [], pmap = {};
+      prefs.forEach(function (x) { pmap[x.memberId] = x; });
+      var mPlayers = mvData.players.map(function (x) {
+        return { memberId: x.memberId, nickname: x.nickname, level: x.level, status: x.status, restPending: !!x.restPending, queueSince: x.queueSince, readySince: x.queueSince,
+          queueOrderSeq: x.queueOrderSeq, gamesPlayed: x.gamesPlayed || 0, lastCallSeqPlayed: x.lastCallSeqPlayed, arrivedAt: x.arrivedAt };
+      });
+      var bans = (mvData.organizerBans || []).map(function (b) { return { a: b.memberA, b: b.memberB }; });
+      var waivers = (mvData.waivers || []).map(function (w) { return { draftOrGameId: w.gameId || w.draftOrGameId, memberId: w.memberId, condition: w.condition }; });
+      var games = (qdData ? qdData.games : []).map(clone);
+      var queued = games.filter(function (g) { return g.status === 'queued'; }).sort(function (a, b) { return a.queuePosition - b.queuePosition; });
+      var active = games.filter(function (g) { return g.status === 'called' || g.status === 'playing'; }).sort(function (a, b) { return a.courtId - b.courtId; });
+      var rank = {};
+      if (M && typeof M.rotationOrder === 'function') M.rotationOrder({ players: mPlayers, now: now }).forEach(function (r, i) { rank[r.memberId] = r.position || i + 1; });
+      var lvOf = {}; mPlayers.forEach(function (x) { lvOf[x.memberId] = x.level; });
+      function sums(g) {
+        var all = g.teamA.concat(g.teamB);
+        if (all.some(function (x) { return !x || !levels.isLevel(lvOf[x]); })) return null;
+        return levels.teamDelta([lvOf[g.teamA[0]], lvOf[g.teamA[1]]], [lvOf[g.teamB[0]], lvOf[g.teamB[1]]]);
+      }
+      var inp = { players: mPlayers, games: games, callSeq: cs, prefs: prefs, organizerBans: bans, waivers: waivers, now: now };
+      queued.forEach(function (g) {
+        g.position = g.queuePosition; g.sums = g.needsReplacement ? null : sums(g);
+        g.readiness = M && typeof M.checkCall === 'function' ? shapeReadiness(M.checkCall(Object.assign({ game: g }, inp))) : { state: 'blocked', message: 'ไม่ได้โหลดโมดูลจัดคู่' };
+      });
+      active.forEach(function (g) { g.sums = g.needsReplacement ? null : sums(g); });
+      var nx = M && typeof M.nextCallable === 'function' ? M.nextCallable(Object.assign({ queue: queued }, inp)) : null;
+      var held = {}; active.forEach(function (g) { held[g.courtId] = true; });
+      var players = mvData.players.map(function (x) {
+        var pr = pmap[x.memberId];
+        return { memberId: x.memberId, nickname: x.nickname, level: x.level, status: x.status, restPending: !!x.restPending, arrivedAt: x.arrivedAt,
+          waitedMin: x.status === 'ready' && x.queueSince != null ? Math.max(0, Math.floor((now - x.queueSince) / MIN)) : null,
+          netWaitMin: x.netWaitBeforeRestMs != null ? Math.floor(x.netWaitBeforeRestMs / MIN) : null,
+          rotationRank: rank[x.memberId] || null, gamesPlayed: x.gamesPlayed || 0, queueNumbers: x.queueNumbers || [], restRound: !!x.restRoundBlocked,
+          mixedType: pr ? pr.mixedType || null : null, conditions: condList(pr), prefs: pr || null };
+      }).sort(function (a, b) { return a.memberId < b.memberId ? -1 : 1; });
+      return { sessionId: mvData.sessionId, callSeq: cs, queueVersion: mvData.queueVersion, now: now, max: QUEUE_MAX, levels: levels.LEVELS.slice(),
+        players: players, queue: queued, active: active, freeCourts: [1, 2, 3, 4].filter(function (c) { return !held[c]; }),
+        suggestedCallGameId: nx && nx.game ? nx.game.gameId : null,
+        organizerBans: (mvData.organizerBans || []).map(function (b) { return { banId: b.banId, a: b.memberA, b: b.memberB }; }),
+        waivers: mvData.waivers || [], detailAvailable: !!qdData,
+        _in: { players: mPlayers, games: games, prefs: prefs, organizerBans: bans, waivers: waivers, callSeq: cs } };
+    }
+    function pageMatching(actor) {
+      return sidP().then(function () { return Promise.all([readP('matchingView', actor, SID), readP('queueDetail', actor, SID)]); })
+        .then(function (rs) { return buildMatchingPage(rs[0], rs[1]); });
+    }
+    function buildMatchingPage(mv, qd) {
+      if (!mv.ok) return mv;
+      var qdData = qd.ok ? clone(qd.data) : null;
+      // 5f: matchingView.games ของเซิร์ฟเวอร์เป็นต้นฉบับของ version/format/minLevel/pairType (เกม queued/called);
+      // ทีมและเกมที่กำลังเล่นยังมาจาก queueDetail (เซิร์ฟเวอร์ยังไม่มี = ส่วนแทนชั่วคราว)
+      if (qdData && Array.isArray(mv.data.games)) {
+        var meta = {}; mv.data.games.forEach(function (g) { meta[g.gameId] = g; });
+        qdData.games.forEach(function (g) {
+          var x = meta[g.gameId]; if (!x) return;
+          ['version', 'format', 'minLevel', 'pairType', 'needsReplacement', 'queuePosition', 'courtId', 'status', 'gameSeq'].forEach(function (k) { if (x[k] !== undefined) g[k] = x[k]; });
+        });
+      }
+      return { ok: true, data: buildMatching(mv.data, qdData), standin: { queueDetail: !!(qd && qd.standin) } };
+    }
+    /** cashierView: รองรับทั้งรูปแบบสัญญา R3-F (drinkItems, shuttleStatus, teamA:[{memberId,nickname}]) และรูปแบบเดิม (prices.drinkPrices, shuttlesConfirmed) */
+    function normCash(c) {
+      var out = clone(c), pr = c.prices || {};
+      out.sessionVersion = c.sessionVersion != null ? c.sessionVersion : c.version;
+      out.version = out.sessionVersion;
+      var legacy = Array.isArray(pr.drinkPrices) ? pr.drinkPrices : [];
+      out.drinkItems = (c.drinkItems || legacy.filter(function (d) { return d.active !== false; })).map(function (d) { return { itemId: d.itemId || null, item: d.item, unitPriceSatang: d.unitPriceSatang }; });
+      out.removedDrinkItems = (c.removedDrinkItems || legacy.filter(function (d) { return d.active === false; })).map(function (d) { return { itemId: d.itemId || null, item: d.item, unitPriceSatang: d.unitPriceSatang, removedAt: d.removedAt || null }; });
+      out.prices = { courtFeeSatang: pr.courtFeeSatang == null ? null : pr.courtFeeSatang, shuttlePriceSatang: pr.shuttlePriceSatang == null ? null : pr.shuttlePriceSatang,
+        fromClub: pr.fromClub || null, drinkPrices: out.drinkItems };
+      // cashierView ส่งให้คนเก็บเงินของรอบเท่านั้น (เซิร์ฟเวอร์ตรวจ) และ prices.set ก็เป็นสิทธิ์ของคนเก็บเงินของรอบ
+      out.canSetPrices = c.canSetPrices != null ? !!c.canSetPrices : true;
+      var sum = { games: 0, none: 0, unconfirmed: 0, confirmed: 0 };
+      out.games = (c.games || []).map(function (g) {
+        var x = clone(g);
+        x.teamA = (g.teamA || []).map(function (p) { return p && typeof p === 'object' ? p.memberId : p; });
+        x.teamB = (g.teamB || []).map(function (p) { return p && typeof p === 'object' ? p.memberId : p; });
+        x.shuttleStatus = g.shuttleStatus || (g.shuttles == null ? 'none' : g.shuttlesConfirmedAt || g.shuttlesConfirmed === true ? 'confirmed' : 'unconfirmed');
+        x.resultRecorded = g.status === 'finished' || (g.status === 'cancelled' && !!g.startedAt);
+        x.canConfirm = g.canConfirm != null ? !!g.canConfirm : x.resultRecorded && x.shuttleStatus === 'unconfirmed' && !c.billsFrozenAt;
+        sum.games++; sum[x.shuttleStatus] = (sum[x.shuttleStatus] || 0) + 1;
+        return x;
+      });
+      out.summary = c.summary || sum;
+      var price = {}; out.drinkItems.concat(out.removedDrinkItems).forEach(function (d) { if (d.itemId) price[d.itemId] = d.unitPriceSatang; price[d.item] = d.unitPriceSatang; });
+      out.drinks = (c.drinks || []).map(function (d) { var x = clone(d); if (x.unitPriceSatang == null) x.unitPriceSatang = price[d.itemId] != null ? price[d.itemId] : price[d.item]; return x; });
+      return out;
+    }
+    function pageExpenses(actor) {
+      return sidP().then(function () { return Promise.all([readP('billsView', actor, SID), readP('cashierView', actor, SID)]); })
+        .then(function (rs) {
+          var b = rs[0], c = rs[1]; if (!b.ok) return b;
+          var out = { bills: b.data, cash: null }, want = {};
+          if (c.ok) { out.cash = normCash(c.data); return { ok: true, data: out }; }
+          // สมาชิก: ชื่อเกม "สนาม • เวลาจบ" แทนรหัสเกมในบิล — จากผลเกมสาธารณะ (historicalMatches ทุกคนเห็นอยู่แล้ว) เฉพาะเกมในบิลของตนเอง
+          (b.data.bills || []).forEach(function (x) {
+            (x.lines || []).forEach(function (l) { if (l.type === 'shuttle' && l.ref) want[l.ref] = 1; });
+            (x.extras || []).forEach(function (e) { (e.gameIds || []).forEach(function (id) { want[id] = 1; }); (e.lines || []).forEach(function (l) { if (l.ref) want[l.ref] = 1; }); });
+            (x.pendingExtraGameIds || []).forEach(function (id) { want[id] = 1; });
+          });
+          if (!Object.keys(want).length) return { ok: true, data: out };
+          return readP('historicalMatches', actor, {}).then(function (h) {
+            out.games = {};
+            // QA-36: ชื่อเกมใช้เวลาเริ่ม (startedAt) ให้ตรงกับรายการปรับปรุงบิล — endedAt เก็บไว้สำรองเมื่อเซิร์ฟเวอร์รุ่นเก่าไม่มี startedAt
+            if (h.ok) (h.data.games || []).forEach(function (r) { if (want[r.gameId]) out.games[r.gameId] = { gameId: r.gameId, gameSeq: r.gameSeq == null ? null : r.gameSeq, courtId: r.courtId, startedAt: r.startedAt == null ? null : r.startedAt, endedAt: r.endedAt }; });
+            return { ok: true, data: out };
+          });
+        });
+    }
+    api.pages = {
+      program: net(pageProgram), history: net(pageHistory), table: net(pageTable), matching: net(pageMatching), expenses: net(pageExpenses),
+      members: net(function (actor) { return readP('pendingLevels', actor); }),
+      register: net(function (actor) { return readP('myProfile', actor); })
+    };
+
+    // ---------------- เครื่องมือผู้จัด (คำนวณฝั่งหน้าจอ ผลเป็นข้อเสนอเท่านั้น)
+    /** เงื่อนไขรายคนใช้เฉพาะเกม "มีเงื่อนไข"; เกมปกติส่งแค่เพศที่สมาชิกระบุเอง (ใช้ตรวจรูปแบบคู่ 5f) */
+    function prefsFor(model, format) {
+      if (format === 'conditional') return model._in.prefs;
+      return model._in.prefs.map(function (x) { return { memberId: x.memberId, mixedType: x.mixedType }; });
+    }
+    function existing(model, exceptId) { return model.queue.filter(function (g) { return g.gameId !== exceptId; }); }
+    var tools = {
+      /** ตัวเลือกผู้เล่นสำหรับช่องเลือก (R3-2): matching.eligibleForSlot กรอง/เรียงตามขั้นต่ำ + รูปแบบคู่ */
+      eligible: function (model, p) {
+        p = p || {};
+        if (M && typeof M.eligibleForSlot === 'function') {
+          var r = M.eligibleForSlot({ players: model._in.players, minLevel: p.minLevel || null, pairType: p.pairType || null, prefs: prefsFor(model, 'normal'),
+            lockedIds: (p.lockedIds || []).filter(Boolean), existingQueue: existing(model, p.exceptGameId), now: model.now });
+          return { list: r.list || [], need: r.need || null, conflicts: r.conflicts || [], engine: 'matching.eligibleForSlot' };
+        }
+        // ยังไม่มีฟังก์ชันในโมดูล: แสดงตามลำดับรอเท่านั้น (ไม่กรอง) — เซิร์ฟเวอร์/checkManual ตรวจตอนบันทึก
+        return { list: model.players.filter(function (x) { return x.status !== 'left' && x.status !== 'registered'; })
+          .sort(function (a, b) { return (a.rotationRank || 999) - (b.rotationRank || 999) || (a.memberId < b.memberId ? -1 : 1); })
+          .map(function (x) { return { memberId: x.memberId, nickname: x.nickname, level: x.level, position: x.rotationRank, waitedMin: x.waitedMin,
+            eligible: x.status !== 'resting' && !x.restPending, busyNow: x.status === 'playing' || x.status === 'called',
+            reasons: x.status === 'resting' || x.restPending ? [{ code: 'RESTING', message: 'กำลังพัก' }] : [] }; }), need: null, conflicts: [], engine: 'fallback-order' };
+      },
+      /** Auto Matching: 0 คน = auto (count/fillAll), 1–3 คน = semi ล็อกคนที่เลือก (1 เกม) — สัญญา 5f */
+      plan: function (model, p) {
+        if (!M) return { ok: false, code: 'MATCHING_MISSING', message: 'ยังไม่ได้โหลดโมดูลจัดคู่' };
+        var slots = (p.slots || ['', '', '', '']).map(function (x) { return x || null; }), locked = slots.filter(Boolean);
+        var room = QUEUE_MAX - model.queue.length;
+        if (room <= 0) return { ok: false, code: 'QUEUE_FULL', message: CODE_TH.QUEUE_FULL };
+        var mode = locked.length ? 'semi' : 'auto', format = p.format === 'conditional' ? 'conditional' : 'normal';
+        var input = { players: model._in.players, games: model._in.games, existingQueue: model.queue, mode: mode, format: format, minLevel: p.minLevel || null,
+          pairType: p.pairType || null, prefs: prefsFor(model, format), organizerBans: model._in.organizerBans, waivers: model._in.waivers,
+          callSeq: model.callSeq, now: model.now, draftIdPrefix: 'D' };
+        if (mode === 'semi') { input.slots = slots.map(function (id) { return { lockedMemberId: id, levels: [] }; }); input.count = 1; }
+        else input.count = p.fillAll ? room : Math.max(1, Math.min(room, p.count | 0 || 1));
+        var r = M.planProgram(input), reasons = (r.shortfall && r.shortfall.reasons) || [];
+        return { ok: true, mode: mode, source: mode, format: format, minLevel: input.minLevel, pairType: input.pairType, games: r.games || [], requested: input.count, room: room,
+          shortfall: r.shortfall && r.shortfall.count > 0 ? { count: r.shortfall.count, reasons: reasons, message: reasons.map(function (x) { return x.message; }).join(' • ') } : null,
+          conflicts: r.conflicts || [], warnings: r.warnings || [],
+          unsatisfiable: reasons.some(function (x) { return x.code === 'CONDITIONS_UNSATISFIED' || x.code === 'NO_VALID_GAME'; }) };
+      },
+      /** เลือกครบ 4 = จัดเอง (checkManual + suggestBalanced เสนอเท่านั้น); ใช้กับ Edit เกมในคิวด้วย (draftId = gameId) */
+      check: function (model, p) {
+        if (!M) return { ok: false, complete: false, errors: [{ message: 'ยังไม่ได้โหลดโมดูลจัดคู่' }] };
+        var A = (p.teamA || []).slice(0, 2), B = (p.teamB || []).slice(0, 2);
+        if (A.concat(B).length < 4 || A.concat(B).some(function (x) { return !x; })) return { complete: false, ok: false, errors: [{ message: 'ยังเลือกไม่ครบ 4 ช่อง' }] };
+        var format = p.format === 'conditional' ? 'conditional' : 'normal', key = p.draftId || 'MANUAL';
+        var r = M.checkManual({ players: model._in.players, teamA: A, teamB: B, minLevel: p.minLevel || null, pairType: p.pairType || null, prefs: prefsFor(model, format),
+          organizerBans: model._in.organizerBans, waivers: model._in.waivers.filter(function (w) { return w.draftOrGameId === key; }), existingQueue: existing(model, p.exceptGameId),
+          draftId: key, now: model.now });
+        var out = clone(r); out.complete = true; out.format = format; return out;
+      },
+      suggestReplacement: function (model, gameId) {
+        var g = model.queue.concat(model.active).filter(function (x) { return x.gameId === gameId; })[0];
+        if (!g || !M || typeof M.suggestReplacement !== 'function') return { options: [], conflicts: [], message: 'หาเกมหรือโมดูลไม่พบ' };
+        var seats = g.teamA.concat(g.teamB), slot = seats.indexOf(null) + 1;
+        var r = M.suggestReplacement({ game: g, vacancySlot: slot, players: model._in.players, games: model._in.games, existingQueue: existing(model, g.gameId), minLevel: g.minLevel,
+          format: g.format, pairType: g.pairType, prefs: prefsFor(model, g.format), organizerBans: model._in.organizerBans, waivers: model._in.waivers, callSeq: model.callSeq, now: model.now });
+        return { slot: slot, options: r.options || [], conflicts: r.conflicts || [], message: r.message };
+      },
+      refill: function (model, gameId) {
+        var g = model.queue.concat(model.active).filter(function (x) { return x.gameId === gameId; })[0];
+        if (!g || !M || typeof M.refillVacancy !== 'function') return { proposal: null, message: 'หาเกมหรือโมดูลไม่พบ', conflicts: [] };
+        var r = M.refillVacancy({ game: g, players: model._in.players, games: model._in.games, existingQueue: existing(model, g.gameId), minLevel: g.minLevel, format: g.format,
+          pairType: g.pairType, prefs: prefsFor(model, g.format), organizerBans: model._in.organizerBans, waivers: model._in.waivers, callSeq: model.callSeq, now: model.now });
+        if (!r.ok) return { proposal: null, message: r.message || 'หาคนแทนตามกฎไม่ได้', conflicts: r.conflicts || [] };
+        return { proposal: { memberId: r.memberId, teamA: r.teamA, teamB: r.teamB, sumA: r.sumA, sumB: r.sumB, delta: r.delta, waitedMin: r.waitedMin, queueNumbers: r.queueNumbers || [] },
+          message: r.message, conflicts: [] };
+      }
+    };
+    api.tools = tools;
+
+    // ---------------- เครื่องมือทดสอบ (ไม่ใช่ส่วนของ API จริง)
+    api.devtools = {
+      setSimulation: function (patch) { Object.keys(patch || {}).forEach(function (k) { if (k in sim) sim[k] = !!patch[k]; }); return clone(sim); },
+      getSimulation: function () { return clone(sim); },
+      exportState: function () { return backend.snapshot(); },
+      pendingWork: function () { return backend.pendingWork(); },
+      /** แทนการอัปโหลดสลิปจริง: ได้รหัสไฟล์สมมติที่ OCR จำลองจะอ่านตามสถานการณ์ — ส่งต่อให้ submitSlip({billId, billVersion, slipFileRef}) */
+      demoSlip: function (billId, scenario) { return backend.demoSlip(billId, scenario); },
+      /** R3-X: จำลองครบระยะเก็บรูปสลิป (15 วัน) — ลบรูปในที่เก็บจำลอง + slipPurgedAt */
+      expireSlips: function () { return backend.expireSlips(); },
+      calls: function () { return clone(calls); },
+      backend: backend,
+      /** อีกเครื่อง (ผู้จัด M002) กดพักให้สมาชิก — ผ่านคำสั่งเซิร์ฟเวอร์ ไม่ผ่านการหน่วงเวลา */
+      otherDeviceRest: function (memberId) { return clone(send('setRest', { memberId: 'M002' }, { memberId: memberId })); },
+      otherDeviceMoveQueue: function () {
+        var qd = read('queueDetail', { memberId: 'M002' }, SID), mv = read('matchingView', { memberId: 'M002' }, SID);
+        if (!qd.ok || !mv.ok) return qd.ok ? mv : qd;
+        var q = qd.data.games.filter(function (g) { return g.status === 'queued'; });
+        if (q.length < 2) return { ok: false, code: 'BAD_POSITION', message: 'คิวมีน้อยกว่า 2 เกม' };
+        var last = q[q.length - 1];
+        return clone(send('moveQueuedGame', { memberId: 'M002' }, { gameId: last.gameId, toPosition: 1, expectedVersion: last.version, expectedQueueVersion: mv.data.queueVersion }));
+      },
+      /**
+       * ฉากทดสอบสำหรับตัวจับภาพ (ข้อมูลสมมติ ผ่านคำสั่งเซิร์ฟเวอร์จริงในหน่วยความจำ — ไม่ข้ามการตรวจสิทธิ์)
+       *  'bill-ready'  : เหมือน bill-partial แต่ยังไม่กดเช็คบิล (ปุ่ม "เช็คบิล N คนที่พร้อม")
+       *  'bill-partial': ทุกเกมจบ ลงลูกครบ ยืนยันทุกเกมยกเว้น G0007 แล้วคนเก็บเงินเช็คบิล → เช็คบิลบางส่วน (รอ 4 คนในเกมนั้น)
+       *  'bill-extra'  : ต่อจาก bill-partial — M004 จ่ายบิลเดิมแล้ว ลงตีต่อเกม G0013 กับคนที่เช็คบิลแล้ว จบเกม ลงลูก 3 ลูก ยืนยันแล้ว (รอออกรายการเพิ่มเติม R3-I)
+       *  'bill-extra-issued': ต่อจาก bill-extra — คนเก็บเงินออกรายการเพิ่มเติมแล้ว (ยอดค้างใหม่)
+       *  'bill-adjust' / 'bill-refund': R3-J M004 จ่ายครบ → (refund) แก้ G0001 2→1 ลูก = ต้องคืน
+       *  'bill-adjust-same': ราคาลูกของรอบ 0 บาท — แก้ 2→1 ส่วนต่าง 0 ทุกคน (QA-33)
+       *  'bill-adjust-up'  : M004 จ่ายครบ → แก้ G0001 2→3 ลูก = ค้างส่วนเพิ่มจากปรับปรุงบิล
+       *  'bill-adjust-extra': เหมือน bill-extra-issued (ใช้ปรับปรุงเกม G0013 ที่อยู่ในรายการเพิ่มเติม PER_EXTRA)
+       *  'bill-cancel0'    : G0010 ยกเลิกกลางเกม ลง 0 ลูก ยืนยัน แล้วเช็คบิล (R3-K ปรับปรุงได้เฉพาะค่าลูก)
+       * คืนรายการผลแต่ละขั้น (ขั้นที่เซิร์ฟเวอร์ยังไม่รองรับจะคืน ok:false ตามจริง)
+       */
+      stage: function (name) {
+        var ORG = { memberId: 'M002' }, CASH = { memberId: 'M003' }, log = [];
+        function ver(id) { var g = backend._repo.get('Games', id); return g ? g.version : null; }
+        function st(id) { var g = backend._repo.get('Games', id); return g ? g.status : null; }
+        function run(action, actor, p) { var r = send(action, actor, p); log.push({ action: action, gameId: p.gameId || null, ok: !!r.ok, code: r.code || null }); return r; }
+        function games() { return backend._repo.list('Games', function (g) { return g.sessionId === SID && g.startedAt != null && g.status !== 'cancelled'; }); }
+        var extra = name === 'bill-extra' || name === 'bill-extra-issued';
+        var adjust = name === 'bill-adjust' || name === 'bill-refund' || name === 'bill-adjust-same' || name === 'bill-adjust-up' || name === 'bill-cancel0';
+        if (name === 'bill-adjust-extra') extra = true;
+        function payBill(memberId) {
+          var bill = backend._repo.list('Bills', function (b) { return b.sessionId === SID && b.memberId === memberId; })[0];
+          if (!bill) return;
+          var sr = run('submitSlip', { memberId: memberId }, { billId: bill.billId, billVersion: bill.version, slipFileRef: backend.demoSlip(bill.billId, 'ok') });
+          if (sr.ok && sr.data && sr.data.paymentId) {
+            var pm = backend._repo.get('Payments', sr.data.paymentId);
+            if (pm && String(pm.status).toUpperCase() !== 'PAID') run('confirmPayment', CASH, { paymentId: pm.paymentId, expectedVersion: pm.version });
+          }
+        }
+        if (name === 'bill-partial' || name === 'bill-ready' || extra || adjust) {
+          // QA-33: ราคาลูกของรอบ 0 บาท (ฉากทดสอบ) → แก้จำนวนลูกแล้วส่วนต่าง 0 บาททุกคนแน่นอน ไม่ขึ้นกับเศษของยอดอื่น
+          // (ราคาต่ำที่ไม่ใช่ 0 เช่น 2 บาท ให้ผลต่างกันตามจำนวนเกมของแต่ละคน — ไม่คงที่ระหว่าง Node กับเบราว์เซอร์)
+          if (name === 'bill-adjust-same') {
+            var cv0 = read('cashierView', CASH, SID);
+            if (cv0.ok) run('setSessionPrices', CASH, { courtFeeSatang: (cv0.data.prices && cv0.data.prices.courtFeeSatang) || cv0.data.courtFeeSatang || 10000, shuttlePriceSatang: 0, expectedVersion: cv0.data.sessionVersion != null ? cv0.data.sessionVersion : cv0.data.version });
+          }
+          // QA-34: เกมสนามที่กำลังเล่น (G0010) ถูกยกเลิกกลางเกม → ลง 0 ลูก ยืนยัน แล้วเช็คบิล
+          var c0 = name === 'bill-cancel0' ? (st('G0010') === 'playing' ? 'G0010' : st('G0009') === 'playing' ? 'G0009' : null) : null;
+          if (c0) {
+            run('cancelGame', ORG, { gameId: c0, expectedVersion: ver(c0), reason: 'ผู้จัดยกเลิกกลางเกม' });
+            run('recordShuttles', CASH, { gameId: c0, count: 0, expectedVersion: ver(c0) });
+            run('confirmShuttles', CASH, { gameId: c0, expectedVersion: ver(c0) });
+          }
+          ['G0009', 'G0010'].forEach(function (id) { if (st(id) === 'playing') run('finishGame', ORG, { gameId: id, result: 'A', expectedVersion: ver(id) }); });
+          games().forEach(function (g) {
+            if (g.shuttles == null) run('recordShuttles', CASH, { gameId: g.gameId, count: 2, expectedVersion: ver(g.gameId) });
+            if (g.gameId !== 'G0007') run('confirmShuttles', CASH, { gameId: g.gameId, expectedVersion: ver(g.gameId) });
+          });
+          if (name !== 'bill-ready') run('freezeBills', CASH, {});
+        }
+        if (extra) {
+          // M004 จ่ายบิลเดิมครบก่อน (สลิปจำลอง + คนเก็บเงินยืนยัน) แล้วลงตีต่อเกม G0013 (คิว 2: M004-M005 VS M006-M007 ทุกคนเช็คบิลแล้ว)
+          payBill('M004');
+          var sess = backend._repo.get('Sessions', SID);
+          run('callToCourt', ORG, { gameId: 'G0013', courtId: 1, expectedVersion: ver('G0013'), expectedQueueVersion: sess.queueVersion });
+          if (st('G0013') === 'called' || st('G0013') === 'reserved') run('startGame', ORG, { gameId: 'G0013', expectedVersion: ver('G0013') });
+          if (st('G0013') === 'playing') run('finishGame', ORG, { gameId: 'G0013', result: 'A', expectedVersion: ver('G0013') });
+          run('recordShuttles', CASH, { gameId: 'G0013', count: 3, expectedVersion: ver('G0013') });
+          run('confirmShuttles', CASH, { gameId: 'G0013', expectedVersion: ver('G0013') });
+          // R3-I: น้ำหลังเช็คบิล (M004) → รายการเพิ่มเติมชุดเดียวกับค่าลูก
+          var cv = read('cashierView', CASH, SID), it = cv.ok && cv.data.drinkItems && cv.data.drinkItems[0];
+          if (it) run('recordDrink', CASH, { memberId: 'M004', itemId: it.itemId, item: it.item, qty: 1 });
+          if (name === 'bill-extra-issued' || name === 'bill-adjust-extra') run('issueBillExtras', CASH, { sessionId: SID });
+        }
+        if (adjust) {
+          // R3-J: M004 จ่ายบิลเดิมครบแล้ว → เกม G0001 (สนาม 1: M004-M005 VS M006-M007 อยู่ในบิลแล้ว) ลงลูกเกินไป 1 ลูก
+          payBill('M004');
+          if (name === 'bill-refund') {
+            var pv = read('previewShuttleAdjustment', CASH, { gameId: 'G0001', shuttles: 1 });
+            log.push({ action: 'previewShuttleAdjustment', gameId: 'G0001', ok: !!pv.ok, code: pv.code || null });
+            if (pv.ok) run('adjustGameShuttles', CASH, { gameId: 'G0001', shuttles: 1, expectedVersion: pv.data.gameVersion, expectedBillVersions: pv.data.billVersions });
+          }
+          // จ่ายครบแล้ว + แก้ลูกขึ้น 2→3 → ค้างส่วนเพิ่มจากปรับปรุงบิล
+          if (name === 'bill-adjust-up') {
+            var pu = read('previewShuttleAdjustment', CASH, { gameId: 'G0001', shuttles: 3 });
+            log.push({ action: 'previewShuttleAdjustment', gameId: 'G0001', ok: !!pu.ok, code: pu.code || null });
+            if (pu.ok) run('adjustGameShuttles', CASH, { gameId: 'G0001', shuttles: 3, expectedVersion: pu.data.gameVersion, expectedBillVersions: pu.data.billVersions });
+          }
+        }
+        return clone(log);
+      },
+      auditCount: function (action, memberId) {
+        var seen = {};
+        backend._repo.list('AuditLog', function (a) { return a.action === action && a.outcome === 'OK' && a.targetMemberId === memberId; }).forEach(function (a) { seen[a.commandId] = 1; });
+        return Object.keys(seen).length;
+      }
+    };
+    api.describeError = describeError;
+    api.adjustErrorText = adjustErrorText;
+    api.freezeErrorText = freezeErrorText;
+    api.slipUploadErrorText = slipUploadErrorText;
+    api.slipViewErrorText = slipViewErrorText;
+    api.SLIP_MAX_BYTES = 2 * 1024 * 1024;
+    api.userTerms = userTerms;
+    api.errorKind = errorKind;
+    // R3-Y โหมดจริง: ไม่มีเซิร์ฟเวอร์จำลอง → เครื่องมือทดสอบที่แตะข้อมูลจำลองคืนค่าว่าง (ไม่ล่ม ไม่แตะข้อมูลจริง)
+    if (gas) {
+      ['exportState', 'demoSlip'].forEach(function (k) { api.devtools[k] = function () { return null; }; });
+      ['pendingWork', 'stage'].forEach(function (k) { api.devtools[k] = function () { return []; }; });
+      ['expireSlips', 'auditCount'].forEach(function (k) { api.devtools[k] = function () { return 0; }; });
+      ['otherDeviceRest', 'otherDeviceMoveQueue'].forEach(function (k) { api.devtools[k] = function () { return { ok: false, code: 'NOT_AVAILABLE', message: 'ใช้ได้เฉพาะต้นแบบ' }; }; });
+      delete api.devtools.backend;
+    }
+    api.live = !!gas;
+    api.transport = !gas ? 'prototype' : gas.transport === 'fetch' ? 'fetch' : 'gas'; // R3-AA
+    api.hints = function (actor) { return hints(actor, SID); };
+    Object.defineProperty(api, 'sessionId', { enumerable: true, get: function () { return SID; } });
+    api.COND_LABEL = COND_LABEL; api.PAIR_LABEL = PAIR_LABEL; api.QUEUE_MAX = QUEUE_MAX;
+    api.SLIP_SCENARIOS = { ok: 'OCR ตรงทุกข้อ (จำลอง)', amount: 'ยอดไม่ตรง (จำลอง)', account: 'เลขบัญชีไม่ตรง (จำลอง)', name: 'ชื่อผู้รับไม่ตรง (จำลอง)', unreadable: 'อ่านสลิปไม่ได้ (จำลอง)' };
+    // ข้อความเหตุผลจาก billing (BadmintonPayments.REASON_TH / reasonText) เป็นหลัก; สำเนาท้ายไฟล์ใช้เมื่อโหลดโมดูลไม่ได้เท่านั้น
+    var PAY = modules.payments || dep('BadmintonPayments', '../../billing/payments.js');
+    var REASONS = Object.assign({}, SLIP_REASON, PAY && PAY.REASON_TH ? PAY.REASON_TH : {});
+    api.SLIP_REASON = REASONS;
+    api.slipReasonText = function (code) {
+      if (PAY && typeof PAY.reasonText === 'function') { var s = PAY.reasonText(code); if (s && s !== code) return s; }
+      return REASONS[code] || code;
+    };
+    return api;
+  }
+
+  /** ข้อความไทยของเหตุผลตรวจสลิป (เซิร์ฟเวอร์ส่งเฉพาะรหัส; คัดจาก billing/payments.js + slip-ocr.js — ขอให้ billing export ไว้ใช้ตรง) */
+  var SLIP_REASON = {
+    OCR_PASSED_AWAIT_CASHIER: 'อ่านสลิปแล้วยอด/บัญชี/ชื่อผู้รับตรง — OCR ไม่ยืนยันว่าเงินเข้าจริง คนเก็บเงินต้องตรวจในแอปธนาคารแล้วกดยืนยัน',
+    OCR_UNDERPAID: 'ยอดบนสลิปน้อยกว่ายอดคงค้าง', OCR_OVERPAID: 'ยอดบนสลิปมากกว่ายอดคงค้าง', OCR_AMOUNT_UNREADABLE: 'อ่านยอดเงินจากสลิปไม่ได้',
+    OCR_ACCOUNT_MISMATCH: 'เลขบัญชีผู้รับบนสลิปไม่ตรงบัญชีก๊วน', OCR_ACCOUNT_UNVERIFIABLE: 'อ่าน/เทียบเลขบัญชีผู้รับไม่ได้',
+    OCR_NAME_MISMATCH: 'ชื่อบัญชีผู้รับบนสลิปไม่ตรง', OCR_NAME_UNVERIFIABLE: 'อ่าน/เทียบชื่อบัญชีผู้รับไม่ได้',
+    BILL_VERSION_CHANGED: 'บิลถูกแก้หลังผู้จ่ายเปิด QR (อาจสแกน QR เก่า)', SERVICE_UNAVAILABLE: 'ระบบตรวจสลิปขัดข้องหรืออ่านไม่ได้ ให้คนเก็บเงินตรวจยอดเข้าจริง',
+    TRANSREF_PENDING_ELSEWHERE: 'เลขอ้างอิงนี้อยู่ในหลักฐานอื่นที่รอคนเก็บเงินยืนยัน (อาจเป็นสลิปเดียวกันต่างรูป)',
+    DUPLICATE_TRANSREF: 'เลขอ้างอิงธุรกรรมนี้ถูกใช้ยืนยันไปแล้ว', BILL_NOT_OPEN: 'บิลถูกยกเลิกหรือไม่ได้เปิดรับชำระ'
+  };
+
+  return { SLIP_REASON: SLIP_REASON, createAdapter: createAdapter, ROLE_ACTIONS: ROLE_ACTIONS, localCan: localCan, hints: hints, COND_LABEL: COND_LABEL, PAIR_LABEL: PAIR_LABEL,
+    describeError: describeError, userTerms: userTerms, errorKind: errorKind, COMMANDS: COMMANDS, slipUploadErrorText: slipUploadErrorText };
+})();
+
+if (typeof module !== 'undefined' && module.exports) module.exports = BadmintonApiAdapter;
