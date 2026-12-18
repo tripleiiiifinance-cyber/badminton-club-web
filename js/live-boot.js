@@ -50,21 +50,68 @@
     statusEl.hidden = !msg;
   }
   /** หน้าแรกจาก ?page= หรือ liff.state (เช่น "/expenses", "#/table", "?page=history") — ชื่อหน้าตรวจซ้ำใน app.js
-   *  R3-AA หน้า static (ไม่มี doGet ฉีด page/liffState): อ่าน ?page= / ?liff.state= / ชื่อท้าย path ของ URL หน้าเอง */
-  function routeHint() {
-    var raw = cfg.page || cfg.liffState || '';
-    if (!raw && cfg.transport === 'fetch') {
-      try {
-        var q = new URLSearchParams(window.location.search || '');
-        raw = q.get('page') || q.get('liff.state') || String(window.location.pathname || '').split('/').pop() || '';
-      } catch (e) { raw = ''; }
+   *  R3-AA หน้า static (ไม่มี doGet ฉีด page/liffState): อ่าน ?page= / ?liff.state= / ชื่อท้าย path ของ URL หน้าเอง
+   *  (เดิม routeHint() — R4 แยกเป็น parseHint/bootHint คืนทั้ง route และ inv) */
+  /** R4 (X9): ลิงก์คำเชิญ ?page=event&inv=<รหัสทึบ> — รับได้ทั้ง query ตรง, liff.state (เข้ารหัส 1–2 ชั้น), cfg.liffState/cfg.inv ของ doGet
+   *  inv ต้องตรง INVITE_RE (ตรงกับ BadmintonLiffAuth.INVITE_RE) และมีได้ตัวเดียว ไม่งั้น null; ใช้ได้เฉพาะเมื่อหน้า = event
+   *  ค่า inv อยู่ในหน่วยความจำ (HOST.invite) เท่านั้น — ไม่เขียนลง DOM/ล็อก/sessionStorage/localStorage (R3-AB)
+   *  ผู้เปิด = ผู้ถูกชวนหรือไม่ เซิร์ฟเวอร์ตรวจจาก ID token เสมอ (ลิงก์ถูกส่งต่อได้) */
+  var ROUTE_RE = /(?:^|[/#?&=])(program|history|matching|table|expenses|members|register|home|event)\b/;
+  var INVITE_RE = /^[A-Za-z0-9_-]{8,64}$/;
+  var MAX_HINT = 300;
+  /** ถอดเข้ารหัสซ้ำเมื่อ liff.state ยังเข้ารหัสอยู่ (เช่น %3Fpage%3Devent%26inv%3D…) — สูงสุด 2 ชั้น ผิดรูปแบบ = ค่าเดิม */
+  function decodeHint(s) {
+    for (var i = 0; i < 2 && /%(?:2[56F]|3[DF]|23)/i.test(s); i++) {
+      try { s = decodeURIComponent(s); } catch (e) { break; }
     }
-    var m = /(?:^|[/#?&=])(program|history|matching|table|expenses|members|register)\b/.exec('/' + String(raw));
-    return m ? m[1] : null;
+    return s;
+  }
+  /** แยก { route, inv } จากข้อความ hint หนึ่งชุด (pure) */
+  function parseHint(raw) {
+    var s = typeof raw === 'string' ? raw : '';
+    if (!s || s.length > MAX_HINT) return { route: null, inv: null };
+    s = decodeHint(s);
+    if (s.length > MAX_HINT) return { route: null, inv: null };
+    var invs = [], re = /(?:^|[?&#])inv=([^&#]*)/g, m;
+    while ((m = re.exec(s))) invs.push(m[1]);
+    // ตัด inv ออกก่อนหาชื่อหน้า — ค่า inv (เช่น "table-xxxx") จะไม่ถูกตีเป็นชื่อหน้า
+    var rest = s.replace(/(^|[?&#])inv=[^&#]*/g, '$1');
+    var pm = /(?:^|[?&#])page=([^&#]*)/.exec(rest);
+    var r = ROUTE_RE.exec('/' + (pm ? pm[1] : rest));
+    var route = r ? r[1] : null;
+    var inv = route === 'event' && invs.length === 1 && INVITE_RE.test(invs[0]) ? invs[0] : null;
+    return { route: route, inv: inv };
+  }
+  /** หน้าแรก + รหัสคำเชิญจาก config (doGet) หรือ URL หน้าเอง (Pages) */
+  function bootHint() {
+    var h = { route: null, inv: null };
+    if (cfg.page || cfg.liffState) {
+      h = parseHint(cfg.page ? '?page=' + cfg.page : cfg.liffState);
+      // doGet อาจส่ง inv แยก (cfg.inv) เมื่อเปิด ?page=event&inv= ตรง ๆ — ตรวจรูปแบบซ้ำที่นี่
+      if (h.route === 'event' && !h.inv && typeof cfg.inv === 'string' && INVITE_RE.test(cfg.inv)) h.inv = cfg.inv;
+      if (!h.route && cfg.page && cfg.liffState) h = parseHint(cfg.liffState);
+    } else if (cfg.transport === 'fetch') {
+      try {
+        var search = String(window.location.search || '');
+        var q = new URLSearchParams(search);
+        if (q.get('page')) h = parseHint(search);
+        else if (q.get('liff.state')) h = parseHint(q.get('liff.state'));
+        else h = parseHint(String(window.location.pathname || '').split('/').pop() || '');
+      } catch (e) { h = { route: null, inv: null }; }
+    }
+    return h;
+  }
+  var hint = bootHint();
+  /** ล็อกอินนอกแอป LINE (liff.login) กลับมาที่ redirectUri — ต่อ ?page=<หน้า>[&inv=] ที่ตรวจแล้ว เพื่อไม่ให้ลิงก์ลึก/คำเชิญหายหลังล็อกอิน
+   *  เฉพาะหน้า Pages (redirectUri = URL หน้าเว็บที่ไม่มี query/hash); หน้า Apps Script (/exec) ใช้ค่าเดิม */
+  function loginRedirectUri() {
+    var base = cfg.redirectUri;
+    if (!base || cfg.transport !== 'fetch' || !hint.route || /[?#]/.test(base)) return base || undefined;
+    return base + '?page=' + hint.route + (hint.inv ? '&inv=' + hint.inv : '');
   }
   auth = window.BadmintonLiffAuth.create({
     liffId: cfg.liffId || null,
-    redirectUri: cfg.redirectUri || undefined,
+    redirectUri: loginRedirectUri(),
     initTimeoutMs: cfg.liffTimeoutMs || undefined, // R3-AA ค่าเริ่ม 15 วินาที (liff-auth)
     onState: function (s) {
       // เริ่ม LIFF ไม่สำเร็จ: app.js แสดงข้อความในหน้าแล้ว (ไม่ซ้ำที่แถบนี้); กำลังไปล็อกอิน/หยุดล็อกอินอัตโนมัติ/ไม่ได้ token: แสดงที่แถบนี้
@@ -132,7 +179,15 @@
       try { window.location.reload(); } catch (e) { retrying = false; return false; }
       return true;
     },
-    initialRoute: routeHint(),
+    initialRoute: hint.route,
+    /** R4 (X9): รหัสคำเชิญทึบจากลิงก์ (string ตรง INVITE_RE) เมื่อ initialRoute === 'event' เท่านั้น ไม่งั้น null
+     *  app.js ส่งให้เซิร์ฟเวอร์ตรวจ (ผู้เปิด = ผู้ถูกชวน) — ห้ามแสดง/บันทึก/ต่อท้าย URL อื่นเอง */
+    invite: hint.inv,
+    /** R4 (X6): ลิงก์คำเชิญสำหรับปุ่ม "คัดลอกลิงก์" = https://liff.line.me/<LIFF ID>?page=event&inv=<inv> (ไม่มี LIFF ID/inv ผิด = null) */
+    buildInviteUrl: function (inv) {
+      var LA = window.BadmintonLiffAuth;
+      return LA && typeof LA.buildInviteUrl === 'function' ? LA.buildInviteUrl(cfg.liffId, inv) : null;
+    },
     gas: gasOpts
   };
 })();

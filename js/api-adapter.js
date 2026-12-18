@@ -76,7 +76,11 @@ var BadmintonApiAdapter = (function () {
     // R3-L: รายการเข้าบิลไปแล้ว/ถูกลบจากอีกเครื่อง → โหลดใหม่ให้เห็นสถานะล่าสุด; R3-M: แอดมินตั้งตนเองเป็นคนเก็บเงินไม่ได้
     DRINK_ALREADY_BILLED: 'conflict', DRINK_VOIDED: 'conflict', SELF_ROLE_CHANGE: 'forbidden',
     // R3-AA: หมดเวลารอเซิร์ฟเวอร์ = แถบเน็ตหลุด + ปุ่มลองอีกครั้ง (commandId เดิม)
-    TIMEOUT: 'offline' };
+    TIMEOUT: 'offline',
+    // R4 (contracts.md หัวข้อ 7): สิทธิ์ผู้จัด Event / แอดมิน
+    EVENT_ORGANIZER_ONLY: 'forbidden', ADMIN_ONLY: 'forbidden',
+    // R4-B: แขกแก้ชื่อ/เบอร์เองไม่ได้
+    GUEST_PROFILE_LOCKED: 'forbidden' };
   /**
    * R3-J: ข้อความไทยของการปรับปรุงบิล / คืนเงิน (ใช้แทนข้อความเซิร์ฟเวอร์ — ผู้ใช้เข้าใจง่าย ไม่มีศัพท์ภายใน)
    * STALE_VERSION ในจอปรับปรุงบิล = บิลหรือเกมเปลี่ยนระหว่างดูตัวอย่างกับกดยืนยัน → โหลดตัวอย่างใหม่
@@ -213,6 +217,18 @@ var BadmintonApiAdapter = (function () {
     BAD_REQUEST: 'คำขอไม่ถูกต้อง ลองโหลดหน้านี้ใหม่',
     UNKNOWN_OP: 'หน้าเว็บรุ่นนี้ไม่ตรงกับเซิร์ฟเวอร์ ลองโหลดหน้านี้ใหม่ (ถ้ายังไม่ได้ แจ้งผู้ดูแลก๊วน)',
     API_NOT_CONFIGURED: 'ระบบยังไม่ได้ตั้งค่าที่อยู่เซิร์ฟเวอร์ของหน้าเว็บ แจ้งผู้ดูแลก๊วน',
+    // R4-C คำขอจัดคู่ (ข้อความสำรอง — ปกติใช้ข้อความไทยของเซิร์ฟเวอร์ + รายชื่อคน/เหตุผลจาก errors)
+    NOT_IN_REQUEST: 'คุณต้องเป็นหนึ่งใน 4 คนของคำขอนี้',
+    BAD_LINEUP: 'ต้องมีทีมละ 2 คน',
+    BAD_NOTE: 'หมายเหตุต้องไม่เกิน 100 ตัวอักษร',
+    BAD_REASON: 'เหตุผลต้องไม่เกิน 100 ตัวอักษร',
+    SESSION_CLOSED: 'รอบนี้ปิดแล้ว',
+    REQUEST_PENDING_EXISTS: 'มีคนในคู่นี้มีคำขอรออนุมัติอยู่แล้ว (ค้างได้คนละ 1 คำขอ)',
+    REQUEST_NOT_FOUND: 'ไม่พบคำขอจัดคู่',
+    REQUEST_NOT_PENDING: 'คำขอนี้ไม่ได้รออนุมัติแล้ว',
+    REQUEST_EXPIRED: 'คำขอนี้หมดอายุแล้ว',
+    BAD_POSITION: 'ตำแหน่งในคิวไม่ถูกต้อง',
+    NOT_SESSION_ORGANIZER: 'เฉพาะผู้จัดของรอบนี้อนุมัติ/ปฏิเสธคำขอได้',
     // คำตัดสิน (114): ชีตยังไม่ได้อัปเดตตามรุ่นระบบ — ใช้ข้อความไทยของเซิร์ฟเวอร์ก่อน (แอดมินได้รายละเอียด) นี่คือข้อความสำรอง
     SCHEMA_OUTDATED: 'ระบบยังไม่พร้อมใช้งาน (ข้อมูลในชีตยังไม่ได้อัปเดตตามรุ่นระบบ) แจ้งผู้ดูแลก๊วน'
   };
@@ -243,7 +259,10 @@ var BadmintonApiAdapter = (function () {
   /** คำสั่งที่ต้องมี sessionId ใน payload (adapter ใส่ให้ถ้าหน้าจอไม่ส่ง) */
   var NEEDS_SESSION = { setRest: 1, clearRest: 1, markLeft: 1, markArrived: 1, saveProgram: 1, savePrefs: 1, waiveCondition: 1, unwaiveCondition: 1,
     setOrganizerBan: 1, recordDrink: 1, freezeBills: 1, setSessionPrices: 1, submitSlip: 1, addDrinkItem: 1, updateDrinkItem: 1, removeDrinkItem: 1, issueBillExtras: 1, setSessionCashier: 1,
-    freezeMyBill: 1, addGuest: 1, joinSession: 1, cancelJoin: 1 };
+    freezeMyBill: 1, addGuest: 1, joinSession: 1, cancelJoin: 1,
+    // R4-C: ทุกคำสั่งคำขอจัดคู่ระบุรอบ (สิทธิ์ผู้จัดของรอบ / ค้นคำขอในรอบนี้ — เซิร์ฟเวอร์ตรวจกับแถวคำขอซ้ำ)
+    submitMatchRequest: 1, withdrawMatchRequest: 1, approveMatchRequest: 1, rejectMatchRequest: 1 };
+  var MATCH_REQ_CMDS = { submitMatchRequest: 1, withdrawMatchRequest: 1, approveMatchRequest: 1, rejectMatchRequest: 1 };
   var COMMANDS = ['setRest', 'clearRest', 'markLeft', 'markArrived', 'saveProgram', 'editQueuedGame', 'removeQueuedGame', 'moveQueuedGame', 'callToCourt',
     'startGame', 'finishGame', 'editResult', 'cancelGame', 'fillVacancy', 'savePrefs', 'waiveCondition', 'unwaiveCondition', 'setOrganizerBan',
     'recordShuttles', 'recordDrink', 'freezeBills', 'setSessionPrices', 'registerMember', 'confirmLevel', 'submitSlip', 'confirmPayment', 'rejectPayment',
@@ -253,6 +272,8 @@ var BadmintonApiAdapter = (function () {
     'issueBillExtras',
     // R3-J (contracts.md): ปรับปรุงบิลจากการแก้จำนวนลูกของเกมที่อยู่ในบิลแล้ว + บันทึกว่าคืนเงินที่เก็บเกินแล้ว (คนเก็บเงินของรอบเท่านั้น)
     'adjustGameShuttles', 'markRefunded',
+    // R4-C (contracts.md ข้อ 8): คำขอจัดคู่จากสมาชิก — ส่ง/ถอน (คนใน 4 คน) • อนุมัติ/ปฏิเสธ (ผู้จัดของรอบ)
+    'submitMatchRequest', 'withdrawMatchRequest', 'approveMatchRequest', 'rejectMatchRequest',
     // R3-L (contracts.md): แก้ / ลบ (เก็บประวัติ) รายการเครื่องดื่มที่ลงไว้ — คนเก็บเงินของรอบ, sessionId มาจากแถว Drinks
     'updateDrink', 'voidDrink',
     // R3-M Q14 (contracts.md): แอดมินตั้งคนเก็บเงินของรอบ (จำไว้รอบถัดไป)
@@ -265,7 +286,46 @@ var BadmintonApiAdapter = (function () {
     // R3-AD (contracts.md): ผู้จัดเพิ่มแขกในรอบ / แอดมินเปลี่ยนแขก↔สมาชิก
     'addGuest', 'setMemberType',
     // R3-AF (contracts.md): แอดมินเปิด/ปิด/เปิดรอบอีกครั้ง, สมาชิกลงชื่อ/ยกเลิกลงชื่อรอบ, คนเก็บเงินรับชำระเงินสด/เงินโอน
-    'openSession', 'closeSession', 'reopenSession', 'joinSession', 'cancelJoin', 'recordManualPayment'];
+    'openSession', 'closeSession', 'reopenSession', 'joinSession', 'cancelJoin', 'recordManualPayment',
+    // R4 ประลองยุทธ / Home (contracts.md หัวข้อ 7) — หน้าจอเรียกผ่าน api.eventCmd ที่แปลง payload + expectedVersion
+    'saveEventDraft', 'publishEvent', 'cancelEvent', 'saveDivisions', 'applyTeam', 'withdrawInvite', 'respondInvite', 'decideEntry', 'startDivision',
+    'swapBracketSlots', 'confirmSchedule', 'sendFixtureToProgram', 'returnFixture', 'resolveFixtureReview', 'setManualStanding', 'createDecider',
+    'resolveEntryIssue', 'publishRewardsAndClose', 'reopenSeason', 'saveAnnouncement', 'hideAnnouncement', 'reorderAnnouncements', 'setHomeBanner',
+    // R4-B (contracts.md "R4-B แก้ชื่อเล่น/เบอร์ของตนเอง"): updateMyProfile{nickname?, phone?, expectedVersion, expectedContactVersion?, confirmDuplicateName?}
+    'updateMyProfile'];
+
+  /**
+   * R4-B: ข้อความไทยของการแก้ชื่อเล่น/เบอร์ของตนเอง (ไม่มีรหัสภายใน) — รหัสตาม contracts.md R4-B
+   * BAD_PROFILE: ใช้ข้อความของช่องแรกที่ผิด (หน้าจอแสดงใต้ช่องจาก errors[] เอง)
+   */
+  var PROFILE_TH = {
+    NOTHING_TO_SET: 'ยังไม่ได้แก้ชื่อเล่นหรือเบอร์',
+    VERSION_REQUIRED: 'ข้อมูลบนจอเก่าไป ระบบโหลดข้อมูลล่าสุดให้แล้ว ตรวจแล้วกดบันทึกอีกครั้ง',
+    STALE_VERSION: 'ข้อมูลของคุณเพิ่งถูกแก้จากอีกเครื่อง ระบบโหลดข้อมูลล่าสุดให้แล้ว ตรวจแล้วแก้ใหม่อีกครั้ง',
+    BAD_NICKNAME: 'ชื่อเล่นต้องมี 1–30 ตัวอักษร',
+    BAD_PHONE: CODE_TH.BAD_PHONE, PHONE_REQUIRED: 'กรุณากรอกเบอร์มือถือ (ลบเบอร์ไม่ได้)',
+    BAD_PROFILE: 'ข้อมูลไม่ถูกต้อง ตรวจช่องที่มีข้อความสีแดง',
+    DUPLICATE_NICKNAME: DUP_NICK_TH,
+    GUEST_PROFILE_LOCKED: 'แขกแก้ข้อมูลเองไม่ได้ ติดต่อแอดมิน',
+    NOT_SELF: 'แก้ได้เฉพาะข้อมูลของตนเอง',
+    MEMBER_NOT_FOUND: 'ไม่พบข้อมูลสมาชิกของคุณ ลองปิดแอปแล้วเปิดใหม่',
+    LOCK_BUSY: CODE_TH.LOCK_BUSY,
+    WRITE_INTERRUPTED: 'บันทึกไม่สำเร็จเพราะระบบถูกขัดจังหวะ ยังไม่ได้เปลี่ยนอะไร ลองกดบันทึกอีกครั้ง',
+    NETWORK: CODE_TH.NETWORK, TIMEOUT: CODE_TH.TIMEOUT
+  };
+  function profileErrorText(res) {
+    if (!res) return 'บันทึกไม่สำเร็จ ลองใหม่อีกครั้ง';
+    if (res.code === 'DUPLICATE_NICKNAME') return thaiServerText(res) || DUP_NICK_TH;
+    if (res.code === 'BAD_PROFILE') {
+      var e0 = (res.errors || [])[0];
+      if (e0) return PROFILE_TH[e0.code] || thaiServerText(e0) || PROFILE_TH.BAD_PROFILE;
+      return PROFILE_TH.BAD_PROFILE;
+    }
+    if (PROFILE_TH[res.code]) return PROFILE_TH[res.code];
+    if (res.code === 'SCHEMA_OUTDATED') return schemaOutdatedText(res);
+    var d = describeError(res);
+    return INTERNAL_TEXT.test(d) ? 'บันทึกไม่สำเร็จ ลองใหม่อีกครั้ง' : d;
+  }
 
   /**
    * ข้อความไทยของการมอบ/ถอนบทบาท (ข้อความเซิร์ฟเวอร์มีชื่อบทบาทภาษาอังกฤษ เช่น "organizer" → ใช้ข้อความนี้แทน)
@@ -358,8 +418,9 @@ var BadmintonApiAdapter = (function () {
     }
     function send(action, actor, payload) {
       payload = Object.assign({}, payload || {});
-      var cid = payload.commandId || payload.requestId || newCid();
-      delete payload.commandId; delete payload.requestId;
+      // R4-C: requestId ของคำสั่งคำขอจัดคู่ = รหัสคำขอ (ข้อมูล) ไม่ใช่ชื่อเดิมของ commandId
+      var keepReq = !!MATCH_REQ_CMDS[action], cid = payload.commandId || (keepReq ? null : payload.requestId) || newCid();
+      delete payload.commandId; if (!keepReq) delete payload.requestId;
       if (NEEDS_SESSION[action] && payload.sessionId == null) payload.sessionId = SID;
       var req = { action: action, commandId: cid, auth: authOf(actor), payload: payload, source: 'web' };
       calls.push(clone(req));
@@ -513,7 +574,7 @@ var BadmintonApiAdapter = (function () {
     /** มีผล boot ที่ยังใช้ได้ (มี sessionInfo) — app.js ใช้ตัดสินว่าสลับหน้าโดยไม่เรียก boot ใหม่ได้ */
     function hasPreload() { return preloadFresh() && Object.prototype.hasOwnProperty.call(preload.map, preKey('sessionInfo', [])); }
     /** อาร์กิวเมนต์ที่เซิร์ฟเวอร์ใช้ประกอบแต่ละช่องของ boot (ตรงกับ commands.js svc.boot และ readP ในไฟล์นี้) */
-    function bootArgs(key, sid, o) {
+    function bootArgs(key, sid, o, res) {
       var filter = o.scope === 'today' ? { sessionId: sid } : {};
       switch (key) {
         case 'programView': case 'matchingView': case 'queueDetail': case 'billsView': case 'cashierView': return [key, [sid]];
@@ -522,6 +583,10 @@ var BadmintonApiAdapter = (function () {
         case 'tableScore': return [key, [filter]];
         case 'headToHead': return [key, [o.otherId, filter]];
         case 'pendingLevels': case 'myProfile': case 'roleAdminView': return [key, []];
+        // R4: home/event (eventView ไม่ระบุรายการ = รายการปัจจุบันที่เซิร์ฟเวอร์เลือก → ใช้รหัสจากผลเอง)
+        case 'homeView': case 'eventListView': return [key, []];
+        case 'eventView': { var ev = o.eventId || (res && res.ok && res.data && res.data.event ? res.data.event.eventId : null); return ev ? [key, [ev]] : null; }
+        case 'inviteView': return o.inv ? [key, [o.inv]] : null;
         default: return null;
       }
     }
@@ -542,8 +607,9 @@ var BadmintonApiAdapter = (function () {
     function sendP(action, actor, payload) {
       if (!gas) return Promise.resolve(send(action, actor, payload));
       payload = Object.assign({}, payload || {});
-      var cid = payload.commandId || payload.requestId || newCid();
-      delete payload.commandId; delete payload.requestId;
+      // R4-C: requestId ของคำสั่งคำขอจัดคู่ = รหัสคำขอ (ข้อมูล) ไม่ใช่ชื่อเดิมของ commandId
+      var keepReq = !!MATCH_REQ_CMDS[action], cid = payload.commandId || (keepReq ? null : payload.requestId) || newCid();
+      delete payload.commandId; if (!keepReq) delete payload.requestId;
       var need = NEEDS_SESSION[action] && payload.sessionId == null;
       return (need ? sidP() : Promise.resolve(SID)).then(function (sid) {
         if (need && sid) payload.sessionId = sid;
@@ -624,7 +690,7 @@ var BadmintonApiAdapter = (function () {
     api.boot = net(function (actor, opts) {
       if (!gas) return readP('sessionInfo', actor);
       var o = {}; opts = opts || {};
-      ['route', 'sessionId', 'dateBkk', 'scope', 'otherId'].forEach(function (k) { if (typeof opts[k] === 'string' && opts[k]) o[k] = opts[k]; });
+      ['route', 'sessionId', 'dateBkk', 'scope', 'otherId', 'eventId', 'inv'].forEach(function (k) { if (typeof opts[k] === 'string' && opts[k]) o[k] = opts[k]; });
       var lite = opts.prefetch === false;
       if (!lite) o.prefetch = true; // R3-AC: เซิร์ฟเวอร์รุ่นเก่าไม่รู้จักช่องนี้ = คำตอบรูปเดิม
       // (101) อัปเดตเงียบ (lite): ไม่ล้าง map เดิมก่อนส่ง — คำตอบอัปเดตเฉพาะ sessionInfo + ช่องของหน้านั้น (อายุ map คงเดิม ไม่ยืด TTL ของหน้าอื่น)
@@ -649,7 +715,7 @@ var BadmintonApiAdapter = (function () {
         // (101) รุ่นเดียวกัน + รอบเดิม → ต่อยอด map เดิม (หน้าอื่นยังใช้ผล prefetch เดิมได้ถึงหมดอายุเดิม); รอบเปลี่ยน = เริ่มใหม่
         if (keep && keep.map && keep.sid === sid) { Object.keys(keep.map).forEach(function (k) { map[k] = keep.map[k]; }); at = keep.at; }
         map[preKey('sessionInfo', [])] = si;
-        Object.keys(d.views || {}).forEach(function (k) { var a = bootArgs(k, sid, o); if (a) map[preKey(a[0], argList(a[1]))] = d.views[k]; });
+        Object.keys(d.views || {}).forEach(function (k) { var a = bootArgs(k, sid, o, d.views[k]); if (a) map[preKey(a[0], argList(a[1]))] = d.views[k]; });
         // R3-AC: prefetch = [{name, args, result}] (args ตัดแล้วแบบ argList) — ไม่ทับช่องจาก views; รูปผิด = ข้าม (หน้านั้นอ่านแยกตามเดิม)
         (Array.isArray(d.prefetch) ? d.prefetch : []).forEach(function (e) {
           if (!e || typeof e.name !== 'string' || !Array.isArray(e.args) || !e.result || typeof e.result !== 'object') return;
@@ -681,7 +747,7 @@ var BadmintonApiAdapter = (function () {
       // เซิร์ฟเวอร์ไม่รู้จัก boot / ยังไม่มีผล boot แรกในหน่วยความจำ (หมดอายุ/ถูกล้างแล้ว) = ไม่ส่ง (สลับหน้าอ่านแยกตามเดิม)
       if (bootUnknown || !preloadFresh()) return Promise.resolve({ ok: true, merged: 0, skipped: true });
       var o = { prefetch: true }; opts = opts || {};
-      ['route', 'sessionId', 'dateBkk', 'scope', 'otherId'].forEach(function (k) { if (typeof opts[k] === 'string' && opts[k]) o[k] = opts[k]; });
+      ['route', 'sessionId', 'dateBkk', 'scope', 'otherId', 'eventId', 'inv'].forEach(function (k) { if (typeof opts[k] === 'string' && opts[k]) o[k] = opts[k]; });
       var wg = writeGen;
       return readP('boot', actor, o).then(function (r) {
         var tm = timingOf(r);
@@ -691,7 +757,7 @@ var BadmintonApiAdapter = (function () {
         if (wg !== writeGen || !preloadFresh() || preload.sid !== sid || !si || !si.ok) return { ok: true, merged: 0, dropped: true, timing: tm };
         var n = 0, map = preload.map;
         function put(k, v) { if (!Object.prototype.hasOwnProperty.call(map, k)) { map[k] = v; n++; } }
-        Object.keys(d.views || {}).forEach(function (k) { var a = bootArgs(k, sid, o); if (a) put(preKey(a[0], argList(a[1])), d.views[k]); });
+        Object.keys(d.views || {}).forEach(function (k) { var a = bootArgs(k, sid, o, d.views[k]); if (a) put(preKey(a[0], argList(a[1])), d.views[k]); });
         (Array.isArray(d.prefetch) ? d.prefetch : []).forEach(function (e) {
           if (!e || typeof e.name !== 'string' || !Array.isArray(e.args) || !e.result || typeof e.result !== 'object') return;
           put(preKey(e.name, argList(e.args)), e.result);
@@ -732,6 +798,364 @@ var BadmintonApiAdapter = (function () {
         }) };
     }
     api.roleAdminView = net(function (actor) { return readP('roleAdminView', actor).then(function (r) { return r && r.ok ? { ok: true, data: normRoleAdmin(r.data) } : r; }); });
+
+    // ---------------- R4 Home / ประลองยุทธ (docs/contracts.md หัวข้อ 7) ----------------
+    // มุมมองตรงของเซิร์ฟเวอร์ (อาร์กิวเมนต์แรก = auth) — boot route home/event และ prefetch เติมผลไว้ในหน่วยความจำแล้วจะไม่ยิงซ้ำ
+    api.homeView = net(function (actor) { return readP('homeView', actor); });
+    api.eventListView = net(function (actor) { return readP('eventListView', actor); });
+    api.eventView = net(function (actor, eventId, divisionId) { return readP('eventView', actor, eventId || null, divisionId || null); });
+    api.eventAdminView = net(function (actor, eventId) { return readP('eventAdminView', actor, eventId || null); });
+    api.inviteView = net(function (actor, inv) { return readP('inviteView', actor, inv || null); });
+    /**
+     * ประกอบหน้า Home (รูปที่ app.js วาด) จาก homeView (+ eventListView/eventAdminView เฉพาะผู้จัด Event/แอดมิน — สมาชิกยิง 1 มุมมองเท่านั้น)
+     * ctx = { me, members, now } จาก sessionInfo (ข้อมูลสาธารณะ) — ไม่เก็บลงเครื่อง
+     */
+    api.homePage = function (actor, ctx) {
+      return api.homeView(actor).then(function (h) {
+        if (!h || !h.ok) return h;
+        if (!(h.data.flags && h.data.flags.canManageEvent)) return { ok: true, data: normHome(h.data, null, null, ctx) };
+        return api.eventListView(actor).then(function (l) {
+          var cur = (h.data.banner && h.data.banner.eventId) || (l && l.ok && l.data.currentEventId) || null;
+          return (cur ? api.eventAdminView(actor, cur) : Promise.resolve(null)).then(function (a) {
+            return { ok: true, data: normHome(h.data, l && l.ok ? l.data : null, a && a.ok ? a.data : null, ctx) };
+          });
+        });
+      });
+    };
+    /** ประกอบหน้าประลองยุทธ: q = { eventId?, divisionId?, inv? } — eventListView + eventView (+ inviteView เมื่อมีลิงก์คำเชิญ, + eventAdminView เฉพาะผู้จัด Event/แอดมิน) */
+    api.eventPage = function (actor, q, ctx) {
+      q = q || {};
+      var pi = q.inv ? api.inviteView(actor, q.inv) : Promise.resolve(null);
+      return Promise.all([api.eventListView(actor), pi]).then(function (x) {
+        var l = x[0], iv = x[1];
+        if (!l || !l.ok) return l;
+        var ivEvent = iv && iv.ok && iv.data && iv.data.event ? iv.data.event.eventId : null;
+        var id = (iv && iv.ok && iv.data.role === 'partner' ? ivEvent : null) || q.eventId || l.data.currentEventId || ((l.data.events || [])[0] || {}).eventId || null;
+        if (!id) return { ok: true, data: normEventPage(l.data, null, null, iv, ctx) };
+        return api.eventView(actor, id, q.divisionId || null).then(function (v) {
+          if (v && !v.ok && (v.code === 'EVENT_NOT_FOUND' || v.code === 'DIVISION_NOT_FOUND') && (q.eventId || q.divisionId)) {
+            // ลิงก์เก่า/Season ที่ถูกซ่อน → กลับไปรายการปัจจุบัน (ไม่ค้างหน้าผิดพลาด)
+            return api.eventPage(actor, { inv: q.inv }, ctx);
+          }
+          if (!v || !v.ok) return v;
+          var mgr = v.data.flags && v.data.flags.canManageEvent;
+          return (mgr ? api.eventAdminView(actor, id) : Promise.resolve(null)).then(function (a) {
+            return { ok: true, data: normEventPage(l.data, v.data, a && a.ok ? a.data : null, iv, ctx) };
+          });
+        });
+      });
+    };
+    /**
+     * คำสั่งประลองยุทธจากหน้าจอ → payload ตามสัญญา (contracts.md หัวข้อ 7): ใส่ expectedVersion จากข้อมูลบนจอ (d = ผล eventPage/homePage ล่าสุด)
+     * เซิร์ฟเวอร์ตรวจสิทธิ์/เวลา/ระดับมือซ้ำทุกคำสั่ง — ที่นี่แปลงรูปเท่านั้น
+     */
+    api.eventCmd = function (name, actor, p, d) {
+      p = p || {}; d = d || {};
+      var cid = p.commandId, adm = d.admin || {};
+      function divOf(id) { return ((d.event && d.event.divisions) || []).filter(function (x) { return x.divisionId === id; })[0] || null; }
+      function entryOf(id) { return (adm.entries || []).filter(function (x) { return x.entryId === id; })[0] || null; }
+      function annOf(id) { return (((d.organizer && d.organizer.announcements) || [])).filter(function (x) { return x.announcementId === id; })[0] || null; }
+      function run(action, payload) { return api[action](actor, Object.assign({ commandId: cid }, payload)); }
+      switch (name) {
+        case 'applyTeam': return run('applyTeam', { eventId: p.eventId, divisionId: p.divisionId, partnerId: p.partnerId });
+        case 'respondInvite': return run('respondInvite', { entryId: p.entryId, accept: p.accept === true });
+        case 'withdrawInvite': return run('withdrawInvite', { entryId: p.entryId });
+        case 'decideEntry': {
+          var en = entryOf(p.entryId);
+          return run('decideEntry', { entryId: p.entryId, expectedVersion: en ? en.version : null, decision: p.approve ? 'approve' : 'reject', reason: p.reason || undefined });
+        }
+        case 'startDivision': return run('startDivision', { divisionId: p.divisionId });
+        case 'swapBracketSlots': { var dv = divOf(p.divisionId); return run('swapBracketSlots', { divisionId: p.divisionId, expectedVersion: dv ? dv.version : null, posA: +p.a, posB: +p.b }); }
+        case 'confirmSchedule': { var dc = divOf(p.divisionId); return run('confirmSchedule', { divisionId: p.divisionId, expectedVersion: dc ? dc.version : null }); }
+        case 'sendFixtureToProgram': return run('sendFixtureToProgram', { fixtureId: p.fixtureId, sessionId: (d.sendSessionIds || [])[0] || SID || null });
+        case 'returnFixture': return run('returnFixture', { fixtureId: p.fixtureId });
+        case 'setHomeBanner': return run('setHomeBanner', { eventId: p.eventId || null });
+        case 'publishEvent': return run('publishEvent', { eventId: p.eventId, expectedVersion: p.expectedVersion != null ? p.expectedVersion : null });
+        case 'saveEventDraft': {
+          // ร่าง Event = 2 คำสั่ง: saveEventDraft (ข้อมูลหลัก) → saveDivisions (รุ่น) — commandId ของขั้นที่สองต่อท้าย -d (ลองใหม่ = ชุดเดิม)
+          var body = { name: p.name, format: p.format || null, legs: p.format === 'league' ? +p.legs || null : null, regOpenAt: p.regOpenAt || null, regCloseAt: p.regCloseAt || null,
+            playStartAt: p.playStartAt || null, playEndAt: p.playEndAt || null, description: p.description || null, rulesText: p.rulesText || null,
+            coverImageRef: p.coverImageUrl || null };
+          if (p.eventId) { body.eventId = p.eventId; body.expectedVersion = p.expectedVersion; }
+          return run('saveEventDraft', body).then(function (r) {
+            if (!r || !r.ok || !Array.isArray(p.divisions) || !p.divisions.length) return r;
+            var divs = p.divisions.map(function (x, i) {
+              var o = { name: x.name, capLevel: x.capLevel, allowedLevels: x.allowedLevels, requireCoreOne: !!x.requireCoreOne, rewardText: x.rewardText || null, sortOrder: i + 1 };
+              if (x.divisionId) o.divisionId = x.divisionId;
+              return o;
+            });
+            return api.saveDivisions(actor, { commandId: cid + '-d', eventId: r.data.eventId, expectedVersion: r.data.version, divisions: divs }).then(function (r2) {
+              if (!r2 || !r2.ok) return r2;
+              // แชท 22: เซิร์ฟเวอร์แก้แล้ว — eventVersion = รุ่นของแถว Events หลังเขียน ใช้ต่อกับ publishEvent ได้ทันที (ไม่อ่าน eventView ซ้ำ)
+              var ver = r2.data && r2.data.eventVersion != null ? r2.data.eventVersion : r.data.version;
+              return { ok: true, data: { eventId: r.data.eventId, seasonNo: r.data.seasonNo, status: r.data.status, version: ver } };
+            });
+          });
+        }
+        case 'saveAnnouncement': {
+          var a0 = p.announcementId ? annOf(p.announcementId) : null;
+          return run('saveAnnouncement', { announcementId: p.announcementId || undefined, expectedVersion: a0 ? a0.version : undefined, kind: 'notice', title: p.title, body: p.body || null, imageRef: p.imageUrl ? String(p.imageUrl).trim() : null,
+            pinned: !!p.pinned, showFrom: p.showFrom || null, showUntil: p.showUntil || null, status: p.publish ? 'published' : (a0 && a0.status === 'published' ? 'published' : 'draft') });
+        }
+        case 'setAnnouncementStatus': {
+          var a = annOf(p.announcementId);
+          if (!a) return Promise.resolve({ ok: false, code: 'ANNOUNCEMENT_NOT_FOUND', message: 'ไม่พบประกาศ ระบบโหลดล่าสุดให้แล้ว' });
+          if (p.status === 'hidden') return run('hideAnnouncement', { announcementId: a.announcementId, expectedVersion: a.version });
+          if (p.move) {
+            var list = (d.organizer.announcements || []).map(function (x) { return x.announcementId; }), i = list.indexOf(a.announcementId), j = i + p.move;
+            if (j < 0 || j >= list.length) return Promise.resolve({ ok: true, data: { changed: false } });
+            list[i] = list[j]; list[j] = a.announcementId;
+            return run('reorderAnnouncements', { order: list });
+          }
+          // ปักหมุด/เผยแพร่ = บันทึกประกาศเดิมทั้งแถว (ต้องรู้ข้อความเดิม ไม่งั้นข้อความจะหาย — หน้าจอปิดปุ่มไว้)
+          if (!a.bodyKnown) return Promise.resolve({ ok: false, code: 'BODY_UNKNOWN', message: 'เปิด "แก้ไข" เพื่อบันทึกประกาศนี้ใหม่' });
+          return run('saveAnnouncement', { announcementId: a.announcementId, expectedVersion: a.version, kind: 'notice', title: a.title, body: a.body || null, imageRef: a.imageUrl || null,
+            pinned: p.pinned != null ? !!p.pinned : !!a.pinned, showFrom: a.showFrom || null, showUntil: a.showUntil || null, status: p.status === 'published' ? 'published' : a.status === 'published' ? 'published' : 'draft' });
+        }
+        // แชท 22: งานผู้จัดช่วงท้าย Season — expectedVersion จากหน้าจอ (p) ก่อน ไม่มีจึงใช้ข้อมูลบนจอ (d); ข้อความผิดพลาดเป็นไทยผ่าน evErrText
+        case 'cancelEvent': case 'reopenSeason': case 'publishRewardsAndClose': {
+          var ev0 = d.event || {}, pe = { eventId: p.eventId || ev0.eventId, expectedVersion: p.expectedVersion != null ? p.expectedVersion : ev0.version != null ? ev0.version : null };
+          if (name !== 'publishRewardsAndClose') pe.reason = p.reason || '';
+          return run(name, pe).then(evErr);
+        }
+        case 'createDecider': return run('createDecider', { divisionId: p.divisionId }).then(evErr);
+        case 'setManualStanding': {
+          var dm = divOf(p.divisionId);
+          return run('setManualStanding', { divisionId: p.divisionId, expectedVersion: p.expectedVersion != null ? p.expectedVersion : dm ? dm.version : null,
+            order: (p.order || []).slice(), reason: p.reason || '' }).then(evErr);
+        }
+        case 'resolveEntryIssue': {
+          var ei = entryOf(p.entryId), pr = { entryId: p.entryId, reason: p.reason || '' };
+          if (ei && ei.version != null) pr.expectedVersion = ei.version;
+          return run('resolveEntryIssue', pr).then(evErr);
+        }
+        case 'resolveFixtureReview': {
+          var fr = ((d.fixtures) || []).filter(function (x) { return x.fixtureId === p.fixtureId; })[0];
+          return run('resolveFixtureReview', { fixtureId: p.fixtureId, expectedVersion: p.expectedVersion != null ? p.expectedVersion : fr ? fr.version : null,
+            decision: p.decision === 'keep' ? 'keep' : 'replay', reason: p.reason || '' }).then(evErr);
+        }
+        default: return Promise.resolve({ ok: false, code: 'UNKNOWN_COMMAND', message: 'หน้าจอยังไม่รองรับคำสั่งนี้' });
+      }
+    };
+    /**
+     * แชท 22: ข้อความไทยของงานผู้จัดช่วงท้าย Season — รหัสที่ข้อความเซิร์ฟเวอร์มีชื่อรุ่น/จำนวน (EV_ERR_DETAIL) ใช้ข้อความเซิร์ฟเวอร์ถ้าเป็นไทยไม่มีรหัสภายใน
+     * STALE_VERSION = 'conflict' (หน้าจอโหลดข้อมูลล่าสุดให้เอง)
+     */
+    var EV_ERR_TH = {
+      STALE_VERSION: 'ข้อมูล Season นี้เพิ่งถูกแก้จากอีกเครื่อง ระบบโหลดข้อมูลล่าสุดให้แล้ว ตรวจอีกครั้งแล้วกดใหม่',
+      VERSION_REQUIRED: 'หน้าจอยังไม่มีเลขรุ่นของข้อมูล ลองโหลดหน้านี้ใหม่แล้วกดอีกครั้ง',
+      EVENT_ORGANIZER_ONLY: 'ทำได้เฉพาะผู้จัด Event และแอดมิน', ADMIN_ONLY: 'เปิดแก้ Season ที่ปิดแล้วได้เฉพาะแอดมิน',
+      FORBIDDEN: 'บัญชีนี้ไม่มีสิทธิ์ทำรายการนี้', REASON_REQUIRED: 'ใส่เหตุผลก่อน (เก็บเป็นหลักฐานในระบบ)',
+      LEAGUE_NOT_COMPLETE: 'รุ่นนี้ยังแข่งไม่ครบทุกแมตช์ สร้างเกมตัดสินได้หลังแข่งครบ',
+      NO_DECIDER_NEEDED: 'ตอนนี้ไม่ต้องสร้างเกมตัดสินแล้ว (อาจมีคนสร้างไว้แล้ว) ระบบโหลดข้อมูลล่าสุดให้แล้ว',
+      NOT_LEAGUE: 'ใช้ได้กับ League เท่านั้น', SEASON_CLOSED: 'ปิด Season แล้ว ต้องให้แอดมินเปิดแก้ก่อน',
+      NO_ORGANIZER_DECISION_NEEDED: 'กลุ่มนี้ไม่ต้องให้ผู้จัดเรียงอันดับแล้ว ระบบโหลดข้อมูลล่าสุดให้แล้ว',
+      BAD_ORDER: 'ลำดับทีมไม่ถูกต้อง (ต้องมีทุกทีมในกลุ่ม ไม่ซ้ำ) เรียงใหม่แล้วลองอีกครั้ง',
+      OPPONENT_NOT_DECIDED: 'ยังไม่รู้คู่แข่งของแมตช์ถัดไป รอผลรอบก่อนแล้วจึงตัดสิน',
+      SCHEDULE_NOT_CONFIRMED: 'ใช้ได้หลังยืนยันตาราง/สายแล้ว (ก่อนนั้นใช้ "ไม่อนุมัติ" แทน)',
+      ENTRY_NOT_APPROVED: 'ใช้ได้กับทีมที่อนุมัติแล้วเท่านั้น',
+      FIXTURE_NOT_IN_REVIEW: 'แมตช์นี้ไม่ได้รอพิจารณาแล้ว ระบบโหลดข้อมูลล่าสุดให้แล้ว',
+      TEAMS_CHANGED: 'ทีมในแมตช์นี้เปลี่ยนแล้ว ใช้ผลเดิมไม่ได้ ให้เลือก "แข่งใหม่"',
+      BAD_DECISION: 'เลือก "ใช้ผลเดิม" หรือ "แข่งใหม่"', EVENT_NOT_CLOSED: 'Season นี้ยังไม่ได้ปิด ไม่ต้องเปิดแก้',
+      EVENT_HAS_LIVE_GAMES: 'มีแมตช์อยู่ใน Program ให้ผู้จัดของรอบคืนแมตช์ก่อน แล้วจึงยกเลิก',
+      NEEDS_DECIDER: 'มีรุ่นที่ต้องแข่งเกมตัดสินก่อน', NEEDS_ORGANIZER_DECISION: 'มีรุ่นที่เกมตัดสินยังวนเสมอ รอผู้จัดเรียงอันดับก่อน',
+      FIXTURES_OPEN: 'ยังมีแมตช์ค้าง (อยู่ใน Program หรือรอพิจารณา)', DIVISION_NOT_COMPLETE: 'มีรุ่นที่ยังแข่งไม่จบ',
+      GAME_ALREADY_STARTED: 'เกมของแมตช์นี้เริ่มแล้ว บันทึกผลให้จบก่อน', EVENT_LOCKED: 'Season นี้ปิดหรือยกเลิกแล้ว ทำรายการนี้ไม่ได้',
+      EVENT_NOT_ACTIVE: 'Season นี้ไม่ได้อยู่ในช่วงแข่งขัน', EVENT_NOT_FOUND: 'ไม่พบ Season นี้ ระบบโหลดข้อมูลล่าสุดให้แล้ว',
+      DIVISION_NOT_FOUND: 'ไม่พบรุ่นนี้ ระบบโหลดข้อมูลล่าสุดให้แล้ว', ENTRY_NOT_FOUND: 'ไม่พบทีมนี้ ระบบโหลดข้อมูลล่าสุดให้แล้ว',
+      FIXTURE_NOT_FOUND: 'ไม่พบแมตช์นี้ ระบบโหลดข้อมูลล่าสุดให้แล้ว'
+    };
+    var EV_ERR_DETAIL = { NEEDS_DECIDER: 1, NEEDS_ORGANIZER_DECISION: 1, FIXTURES_OPEN: 1, DIVISION_NOT_COMPLETE: 1, EVENT_HAS_LIVE_GAMES: 1, GAME_ALREADY_STARTED: 1, EVENT_NOT_ACTIVE: 1, EVENT_LOCKED: 1 };
+    function evErrText(res) {
+      if (!res || res.ok) return '';
+      if (res.code === 'NETWORK' || res.code === 'TIMEOUT' || res.code === 'LOCK_BUSY') return describeError(res);
+      var srv = thaiServerText(res);
+      if (EV_ERR_DETAIL[res.code] && srv) return srv;
+      return EV_ERR_TH[res.code] || srv || 'ทำรายการไม่สำเร็จ ลองใหม่อีกครั้ง (ถ้ายังไม่ได้ แจ้งแอดมิน)';
+    }
+    function evErr(res) {
+      if (!res || res.ok) return res;
+      var o = Object.assign({}, res);
+      o.message = evErrText(res); o.errors = []; o.warnings = [];
+      return o;
+    }
+    api.evErrText = evErrText;
+
+    // ---------- R4 แปลงมุมมองเซิร์ฟเวอร์ → รูปที่หน้าจอวาด (ไม่มีเบอร์/LINE ID/เงิน — เซิร์ฟเวอร์ไม่ส่งมาอยู่แล้ว) ----------
+    var EV_PHASE_TH = { draft: 'ร่าง', upcoming: 'เผยแพร่ รอเปิดรับ', registering: 'กำลังรับสมัคร', reg_closed: 'ปิดรับสมัคร', schedule_pending: 'รอยืนยันตาราง',
+      in_progress: 'กำลังแข่งขัน', finished: 'จบฤดูกาล', cancelled: 'ยกเลิก' };
+    var EV_ACTIVE = { awaiting_partner: 1, awaiting_approval: 1, approved: 1, review: 1 };
+    function evPhaseOf(e, divs) {
+      var s = e && e.status;
+      if (s === 'draft' || s === 'cancelled' || s === 'finished' || s === 'in_progress' || s === 'schedule_pending') return s;
+      if ((divs || []).some(function (x) { return x.status === 'schedule_pending'; })) return 'schedule_pending';
+      return e.regPhase === 'open' ? 'registering' : e.regPhase === 'closed' ? 'reg_closed' : 'upcoming';
+    }
+    function httpsOr(u) { return typeof u === 'string' && /^https:\/\/\S+$/i.test(u) ? u : ''; }
+    function memberIndex(ctx) { var m = {}; ((ctx && ctx.members) || []).forEach(function (x) { if (x && x.memberId) m[x.memberId] = x; }); return m; }
+    function pubOf(mi) {
+      return function (p) {
+        if (!p) return null;
+        var m = mi[p.memberId];
+        return { memberId: p.memberId || null, nickname: p.nickname || (m && m.nickname) || 'สมาชิก', level: p.level != null ? p.level : (m ? m.level : null), guest: !!(m && m.memberType === 'guest') };
+      };
+    }
+    function lvRank(c) { var i = (levels && levels.LEVELS || []).indexOf(c); return i < 0 ? 0 : 12 - i; }
+    /** สิทธิ์สมัครเพื่อแสดงผลเท่านั้น (เซิร์ฟเวอร์ตรวจซ้ำตอน applyTeam/respondInvite) */
+    function eligOf(m, dv) {
+      if (!m) return { ok: false, message: 'ไม่พบข้อมูลสมาชิก' };
+      if (m.levelStatus === 'pending' || !m.level) return { ok: false, code: 'LEVEL_UNVERIFIED', message: 'กรุณาให้ผู้จัดยืนยันระดับมือก่อนสมัคร' };
+      if (lvRank(m.level) > lvRank(dv.capLevel)) return { ok: false, code: 'ABOVE_CAP', message: 'มือ ' + m.level + ' สูงกว่าเพดานรุ่น ' + dv.name + ' (' + dv.capLevel + ')' };
+      if ((dv.allowedLevels || []).indexOf(m.level) === -1) return { ok: false, code: 'LEVEL_NOT_ALLOWED', message: 'รุ่น ' + dv.name + ' ไม่ได้เปิดรับมือ ' + m.level };
+      return { ok: true, message: '' };
+    }
+    function divUi(x) {
+      return { divisionId: x.divisionId, name: x.name, capLevel: x.capLevel, allowedLevels: (x.allowedLevels || []).slice(), rewardText: x.rewardText || '',
+        status: x.status === 'started' && !x.scheduleConfirmed ? 'schedule_pending' : x.status, requireCoreOne: !!x.requireCoreOne, approvedCount: x.teamCount || 0, version: x.version };
+    }
+    function eventUi(e, divs) {
+      var ph = evPhaseOf(e, divs);
+      return { eventId: e.eventId, seasonNo: e.seasonNo, name: e.name, status: e.status, phase: ph, phaseLabel: EV_PHASE_TH[ph] || e.statusTh || ph, format: e.format || null, legs: e.legs || null,
+        regOpenAt: e.regOpenAt || null, regCloseAt: e.regCloseAt || null, playStartAt: e.playStartAt || null, playEndAt: e.playEndAt || null,
+        description: e.description || '', rulesText: e.rulesText || '', coverImageUrl: e.coverImageRef || '', version: e.version, cancelReason: e.cancelReason || null, divisions: divs || [] };
+    }
+    /** homeView (+ eventListView/eventAdminView ของผู้จัด) → รูปหน้า Home */
+    function normHome(h, l, a, ctx) {
+      ctx = ctx || {}; h = h || {};
+      var mi = memberIndex(ctx), P = pubOf(mi), me = ctx.me || null, fl = h.flags || {};
+      var out = { now: ctx.now || Date.now(), serverMode: true, permissions: { canManageEvent: !!fl.canManageEvent, canManageAnnouncements: !!fl.canManageEvent },
+        banner: null, invites: [], sent: [], announcements: [], organizer: null };
+      var b = h.banner;
+      if (b) {
+        var bu = eventUi(b, []), my = null;
+        var ev0 = l && (l.events || []).filter(function (x) { return x.eventId === b.eventId; })[0];
+        bu.teamCount = ev0 ? ev0.teamCount || 0 : 0;
+        if (b.myTeam) {
+          var t = b.myTeam, pl = (t.players || []).map(P);
+          my = { entryId: t.entryId, divisionName: t.divisionName || null, status: t.status, inviter: pl[0], partner: pl[1], iAmInviter: !!(me && t.inviterId === me.memberId), decisionReason: t.decisionReason || '' };
+        } else {
+          var s0 = (h.mySentInvites || []).filter(function (x) { return x.eventId === b.eventId; })[0];
+          if (s0) my = { entryId: s0.entryId, divisionName: s0.divisionName, status: 'awaiting_partner', inviter: me ? P({ memberId: me.memberId, nickname: me.nickname, level: me.level }) : null,
+            partner: { nickname: s0.partnerNickname, noLevel: true }, iAmInviter: true, inviteRef: s0.inviteRef };
+        }
+        bu.myEntry = my;
+        out.banner = bu;
+      }
+      out.invites = (h.myInvites || []).map(function (x) {
+        return { entryId: x.entryId, eventId: x.eventId, seasonNo: x.seasonNo, eventName: x.eventName, divisionName: x.divisionName || '', inviter: { nickname: x.inviterNickname, noLevel: true },
+          expiresAt: x.regCloseAt, inviteRef: x.inviteRef, status: 'awaiting_partner' };
+      });
+      out.sent = (h.mySentInvites || []).map(function (x) { return { entryId: x.entryId, eventId: x.eventId, divisionName: x.divisionName || '', partnerNickname: x.partnerNickname, inviteRef: x.inviteRef }; });
+      var bodies = {};
+      out.announcements = (h.announcements || []).filter(function (x) { return x.kind !== 'banner'; }).map(function (x) {
+        bodies[x.announcementId] = x.body || '';
+        return { announcementId: x.announcementId, title: x.title, body: x.body || '', imageUrl: httpsOr(x.imageRef), pinned: !!x.pinned, showUntil: null };
+      });
+      if (fl.canManageEvent) {
+        var mp = h.managerPending || {}, evs = (l && l.events) || [];
+        out.organizer = {
+          kpis: [[mp.awaitingApproval || 0, 'รออนุมัติ', 'register', true], [(mp.entryReview || 0) + (mp.fixtureReview || 0), 'รอผู้จัดพิจารณา', 'schedule', true]],
+          awaitingApproval: mp.awaitingApproval || 0,
+          drafts: evs.filter(function (x) { return x.status === 'draft'; }).map(function (x) { return { eventId: x.eventId, seasonNo: x.seasonNo, name: x.name }; }),
+          bannerEventId: b ? b.eventId : '',
+          bannerChoices: evs.filter(function (x) { return x.status !== 'draft' && x.status !== 'cancelled'; }).map(function (x) { return { eventId: x.eventId, seasonNo: x.seasonNo, name: x.name }; }),
+          announcements: ((a && a.announcements) || []).filter(function (x) { return x.kind !== 'banner'; }).sort(function (x, y) {
+            return (y.pinned ? 1 : 0) - (x.pinned ? 1 : 0) || (x.sortOrder == null ? 1e9 : x.sortOrder) - (y.sortOrder == null ? 1e9 : y.sortOrder);
+          }).map(function (x) {
+            var now = out.now, vis = x.status === 'published' && (x.showFrom == null || x.showFrom <= now) && (x.showUntil == null || x.showUntil > now);
+            // แชท 22: eventAdminView ส่ง body/imageRef ของทุกประกาศแล้ว (ร่าง/ซ่อนด้วย) → ปักหมุด/เผยแพร่ได้โดยข้อความไม่หาย; เซิร์ฟเวอร์รุ่นเก่าไม่มีช่อง = ใช้ข้อความจาก homeView
+            var srvBody = Object.prototype.hasOwnProperty.call(x, 'body'), known = srvBody || Object.prototype.hasOwnProperty.call(bodies, x.announcementId);
+            return { announcementId: x.announcementId, title: x.title, body: srvBody ? x.body || '' : known ? bodies[x.announcementId] : '', bodyKnown: known, imageUrl: httpsOr(x.imageRef), pinned: !!x.pinned, showFrom: x.showFrom || null,
+              showUntil: x.showUntil || null, status: x.status, visibleNow: vis, version: x.version };
+          })
+        };
+      }
+      return out;
+    }
+    /** eventListView + eventView (+ eventAdminView, inviteView) → รูปหน้าประลองยุทธ (ข้อมูลของรุ่นที่เลือก 1 รุ่น) */
+    function normEventPage(l, v, a, iv, ctx) {
+      ctx = ctx || {}; l = l || {};
+      var mi = memberIndex(ctx), P = pubOf(mi), meP = ctx.me || null, fl = (v && v.flags) || l.flags || {};
+      var mg = !!fl.canManageEvent;
+      var out = { now: ctx.now || Date.now(), serverMode: true, sendSessionIds: (fl.sendSessionIds || []).slice(),
+        permissions: { canManageEvent: mg, canManageAnnouncements: mg, canApprove: mg, canStartDivision: mg, canSwapBracket: mg, canPublishRewards: mg,
+          canEditResult: !!fl.canEditEventResult, canSendToProgram: !!fl.canSendToProgram, canRecordResult: !!fl.canSendToProgram, canReopenSeason: !!fl.canReopenSeason },
+        seasons: (l.events || []).map(function (e) { var ph = evPhaseOf(e, []); return { eventId: e.eventId, seasonNo: e.seasonNo, name: e.name, phase: ph, phaseLabel: EV_PHASE_TH[ph] || ph }; }),
+        event: null, divisionId: null, teams: [], fixtures: [], standings: {}, ko: {}, rewards: [], me: null, directory: [] };
+      if (iv) {
+        out.inviteLookup = iv.ok ? { found: true, mine: iv.data.role === 'partner', entryId: iv.data.entryId, status: iv.data.role === 'partner' ? iv.data.status : null, role: iv.data.role }
+          : iv.code === 'INVITE_NOT_YOURS' ? { found: true, mine: false } : { found: false };
+      }
+      if (!v) return out;
+      var divs = (v.divisions || []).map(divUi), divName = {};
+      divs.forEach(function (x) { divName[x.divisionId] = x.name; });
+      var e = eventUi(v.event, divs);
+      out.event = e; out.divisionId = v.divisionId || null;
+      var dsel = v.divisionId;
+      out.teams = (v.teams || []).map(function (t) { return { entryId: t.entryId, divisionId: t.divisionId, status: t.status || 'approved', players: (t.players || []).map(P) }; });
+      var fx = (v.fixtures || []).map(function (f) {
+        return { fixtureId: f.fixtureId, divisionId: dsel, stage: f.stage, phase: f.phase, round: f.round, slot: f.slot, matchCode: f.matchCode || '', teamA: f.teamAId || null, teamB: f.teamBId || null,
+          sourceA: f.sourceA || null, sourceB: f.sourceB || null, status: f.status, result: f.result || null, programGameId: f.programGameId || null, gameSeq: f.gameSeq,
+          noDraw: f.drawAllowed === false, version: f.version, winnerEntryId: f.winnerEntryId || null };
+      });
+      out.fixtures = fx.filter(function (f) { return !f.matchCode || f.status !== 'draft' || mg; });
+      var st = v.standings, real = fx.filter(function (f) { return f.status !== 'bye' && f.status !== 'void' && f.status !== 'draft'; });
+      var playedN = real.filter(function (f) { return f.status === 'played' || f.status === 'walkover'; }).length;
+      if (st && st.format === 'league' && dsel) {
+        out.standings[dsel] = { provisional: !st.complete, totalMatches: real.length, playedMatches: playedN,
+          needsDecider: !!st.needsDecider || !!(st.pendingDeciders && st.pendingDeciders.length), needsOrganizer: !!st.needsOrganizer,
+          rows: (st.rows || []).map(function (r) { return { entryId: r.teamId, rank: r.rank == null ? null : r.rank, played: r.played || 0, w: r.won || 0, d: r.drawn || 0, l: r.lost || 0, remaining: r.remaining || 0, pts: r.points || 0,
+            manual: !!r.manual }; }) };
+      } else if (st && st.format === 'knockout' && dsel) {
+        out.ko[dsel] = { known: (st.placements || []).map(function (x) { return { rank: x.rank, entryId: x.teamId, byWalkover: !!x.byWalkover }; }).sort(function (x, y) { return x.rank - y.rank; }),
+          totalMatches: real.length, playedMatches: playedN, rounds: st.rounds || 0, finalPlayed: !!st.complete };
+      }
+      out.rewards = ((v.rewards && v.rewards.items) || []).map(function (r) { return { divisionId: r.divisionId, rank: r.rank, status: 'published', players: (r.players || []).map(P) }; });
+      var mine = (v.myEntries || []).map(function (en) {
+        var pl = (en.players || []).map(P);
+        return { entryId: en.entryId, eventId: en.eventId, seasonNo: e.seasonNo, eventName: e.name, divisionId: en.divisionId, divisionName: divName[en.divisionId] || '', status: en.status,
+          inviter: pl[0], partner: pl[1], expiresAt: e.regCloseAt, decisionReason: en.decisionReason || '', inviteRef: en.inviteRef || undefined,
+          iAmInviter: en.role === 'inviter', iAmPartner: en.role === 'partner' };
+      });
+      if (meP) {
+        var act = mine.filter(function (x) { return EV_ACTIVE[x.status] && !(x.iAmPartner && x.status === 'awaiting_partner'); })[0];
+        out.me = { memberId: meP.memberId, nickname: meP.nickname, level: meP.level || null, levelStatus: meP.levelStatus || 'confirmed', memberType: meP.memberType || 'member',
+          entry: act || mine.filter(function (x) { return !(x.iAmPartner && x.status === 'awaiting_partner'); }).slice(-1)[0] || null,
+          invites: mine.filter(function (x) { return x.iAmPartner && x.status === 'awaiting_partner'; }),
+          eligibility: divs.map(function (dv) { var r = eligOf(meP, dv); return { divisionId: dv.divisionId, ok: r.ok, code: r.code || null, message: r.message || '' }; }) };
+      }
+      var inTeam = {};
+      out.teams.forEach(function (t) { t.players.forEach(function (p) { if (p && p.memberId) inTeam[p.memberId] = 1; }); });
+      out.directory = ((ctx.members) || []).map(function (m) {
+        return { memberId: m.memberId, nickname: m.nickname, level: m.levelStatus === 'pending' ? null : m.level, levelStatus: m.levelStatus || 'confirmed', memberType: m.memberType || 'member',
+          canApply: true, hasTeam: !!inTeam[m.memberId] };
+      });
+      if (a && mg) {
+        var adm = { entries: [], draftSlots: {} }, meId = meP ? meP.memberId : null;
+        adm.entries = (a.entries || []).map(function (en) {
+          var pl = (en.players || []).map(P);
+          return { entryId: en.entryId, divisionId: en.divisionId, divisionName: divName[en.divisionId] || '', status: en.status, inviter: pl[0], partner: pl[1],
+            inviterConfirmedAt: null, partnerConfirmedAt: en.partnerConfirmedAt || null, decisionReason: en.decisionReason || '', version: en.version, eligibleNow: en.eligibleNow || null,
+            selfTeam: !!meId && pl.some(function (p) { return p && p.memberId === meId; }) };
+        });
+        divs.forEach(function (dv) {
+          if (dv.status !== 'schedule_pending') return;
+          var br = (a.brackets || {})[dv.divisionId];
+          if (br && Array.isArray(br.slots)) adm.draftSlots[dv.divisionId] = br.slots.slice();
+          else if (e.format === 'league') adm.draftSlots[dv.divisionId] = adm.entries.filter(function (x) { return x.divisionId === dv.divisionId && x.status === 'approved'; }).map(function (x) { return x.entryId; });
+        });
+        // แชท 22: งานที่ผู้จัดต้องตัดสิน + ตัวอย่างรางวัล (ทุกรุ่น — eventAdminView ไม่ขึ้นกับรุ่นที่เลือก)
+        adm.issues = (a.issues || []).map(function (x) {
+          return { kind: x.kind, divisionId: x.divisionId, fixtureId: x.fixtureId || null, matchCode: x.matchCode || '',
+            requests: (x.requests || []).map(function (q) { return { teams: (q.teams || []).slice(), positions: (q.positions || []).slice() }; }),
+            groups: (x.groups || []).map(function (g) { return { teams: (g.teams || []).slice(), positions: (g.positions || []).slice(), reason: g.reason || '' }; }) };
+        });
+        adm.rewardPreview = (a.rewardPreview || []).map(function (x) { return { divisionId: x.divisionId, rank: x.rank, entryId: x.entryId, label: x.team || '', byWalkover: !!x.byWalkover }; });
+        out.admin = adm;
+      }
+      return out;
+    }
+    api.normHome = normHome; api.normEventPage = normEventPage; api.EV_PHASE_TH = EV_PHASE_TH;
     /** R3-J: ดูยอดปรับปรุงก่อนยืนยัน (อ่านอย่างเดียว ไม่บันทึก) — ยอดทั้งหมดจากเซิร์ฟเวอร์/billing ไม่คำนวณที่หน้าจอ */
     api.previewShuttleAdjustment = net(function (actor, p) { p = p || {}; return readP('previewShuttleAdjustment', actor, { gameId: p.gameId, shuttles: p.shuttles }); });
 
@@ -751,18 +1175,34 @@ var BadmintonApiAdapter = (function () {
         nextGameId: d.nextGameId === undefined ? undefined : d.nextGameId, myCourt: d.myCourt || null, // R3-W / QA-45/46
         courts: d.courts.map(function (c) {
           return { courtId: c.courtId, status: c.status, statusText: c.statusText, gameId: c.gameId, gameSeq: c.gameSeq == null ? null : c.gameSeq, needsReplacement: !!c.needsReplacement,
-            teamA: (c.teamA || []).map(person), teamB: (c.teamB || []).map(person) };
+            teamA: (c.teamA || []).map(person), teamB: (c.teamB || []).map(person), event: c.event ? clone(c.event) : undefined };
         }),
         queue: d.queue.map(function (q) {
           var all = ids(q.teamA).concat(ids(q.teamB));
           return { position: q.position, gameId: q.gameId, gameSeq: q.gameSeq == null ? null : q.gameSeq, statusText: q.statusText, label: q.label, needsReplacement: !!q.needsReplacement, isMine: !!q.isMine,
             teamA: q.teamA.map(person), teamB: q.teamB.map(person), sumA: q.sumA, sumB: q.sumB, delta: q.delta,
+            event: q.event ? clone(q.event) : undefined, // แชท 22: ป้ายประลองยุทธ (ไม่มีคีย์ = เกมทั่วไป)
             waitingForPlayers: all.some(function (id) { return id && busy[id]; }) };
         }), roster: null };
       // ดูแลสมาชิก (พัก/กลับมาเล่นแทน): ผู้จัดของรอบเท่านั้น (R3-A) — ใช้ matchingView ซึ่งเซิร์ฟเวอร์ส่งให้ผู้จัดเท่านั้น
+      // R4-C: คำขอจัดคู่ของฉัน + รายชื่อที่เลือกได้ (programView มีเสมอ; เซิร์ฟเวอร์รุ่นเก่าไม่มี = [])
+      out.myMatchRequests = (d.myMatchRequests || []).map(normMatchRequest);
+      out.requestCandidates = (d.requestCandidates || []).map(function (x) { return { memberId: x.memberId, nickname: x.nickname, level: x.level, hasPendingRequest: !!x.hasPendingRequest }; });
+      out.requestsSupported = Array.isArray(d.requestCandidates);
+      // (147 ข้อ 3) จุดแดงของผู้จัดของรอบ — matchingView ที่หน้านี้โหลดอยู่แล้ว (สมาชิกได้ FORBIDDEN = null)
+      out.matchRequestCount = mv && mv.ok && mv.data.matchRequestCount != null ? +mv.data.matchRequestCount || 0 : null;
       if (mv && mv.ok) out.roster = mv.data.players.map(function (x) { return { memberId: x.memberId, nickname: x.nickname, level: x.level, status: x.status, restPending: !!x.restPending }; })
         .sort(function (a, b) { return a.memberId < b.memberId ? -1 : 1; });
       return { ok: true, data: out };
+    }
+    /** R4-C: คำขอจัดคู่ (myMatchRequests / matchingView.matchRequests) → รูปเดียวกันทั้งสองหน้า */
+    function normMatchRequest(r) {
+      var o = clone(r);
+      o.teamA = (r.teamA || []).map(function (p) { return p && typeof p === 'object' ? person(p) : { memberId: p, nickname: null, level: null }; });
+      o.teamB = (r.teamB || []).map(function (p) { return p && typeof p === 'object' ? person(p) : { memberId: p, nickname: null, level: null }; });
+      o.warnings = r.warnings || []; o.blockers = r.blockers || [];
+      o.canWithdraw = !!r.canWithdraw; o.canApprove = r.canApprove === undefined ? undefined : !!r.canApprove;
+      return o;
     }
     function pageHistory(actor, p) {
       var wantDay = !!(p && /^\d{4}-\d{2}-\d{2}$/.test(p.dateBkk || ''));
@@ -825,7 +1265,7 @@ var BadmintonApiAdapter = (function () {
         myStats: { memberId: actor.memberId, summary: my.summary, games: games, h2h: h2h,
           rivals: { beatMost: ((my.rivals || {}).beatMost || []).slice(0, 10), lostMost: ((my.rivals || {}).lostMost || []).slice(0, 10) } },
         topPairs: (ts.data.topPairs || []).slice(0, 10),
-        notes: { winRate: 'สูตรอัตราชนะยังไม่ยืนยัน (Q11)', tieBreak: 'คะแนนเท่ากัน เรียงตามชนะมากก่อน แล้วระดับมือสูงก่อน' } } };
+        notes: { tieBreak: 'คะแนนเท่ากัน เรียงตามชนะมากก่อน แล้วระดับมือสูงก่อน' } } };
     }
 
     // ---------------- Matching (ผู้จัด): matchingView + queueDetail ของเซิร์ฟเวอร์ → แบบจำลองสำหรับเครื่องมือจัดคู่
@@ -904,10 +1344,14 @@ var BadmintonApiAdapter = (function () {
         var meta = {}; mv.data.games.forEach(function (g) { meta[g.gameId] = g; });
         qdData.games.forEach(function (g) {
           var x = meta[g.gameId]; if (!x) return;
-          ['version', 'format', 'minLevel', 'pairType', 'needsReplacement', 'queuePosition', 'courtId', 'status', 'gameSeq'].forEach(function (k) { if (x[k] !== undefined) g[k] = x[k]; });
+          ['version', 'format', 'minLevel', 'pairType', 'needsReplacement', 'queuePosition', 'courtId', 'status', 'gameSeq', 'event'].forEach(function (k) { if (x[k] !== undefined) g[k] = x[k]; }); // แชท 22: event = ป้ายประลองยุทธ (มีเฉพาะเกมที่มี fixtureId)
         });
       }
-      return { ok: true, data: buildMatching(mv.data, qdData), standin: { queueDetail: !!(qd && qd.standin) } };
+      var md = buildMatching(mv.data, qdData);
+      // R4-C: คำขอที่รออนุมัติ (ผู้จัดของรอบ) + จำนวนสำหรับจุดแดง (147 ข้อ 3)
+      md.matchRequests = (mv.data.matchRequests || []).map(normMatchRequest);
+      md.matchRequestCount = mv.data.matchRequestCount != null ? +mv.data.matchRequestCount || 0 : md.matchRequests.length;
+      return { ok: true, data: md, standin: { queueDetail: !!(qd && qd.standin) } };
     }
     /** cashierView: รองรับทั้งรูปแบบสัญญา R3-F (drinkItems, shuttleStatus, teamA:[{memberId,nickname}]) และรูปแบบเดิม (prices.drinkPrices, shuttlesConfirmed) */
     function normCash(c) {
@@ -960,7 +1404,8 @@ var BadmintonApiAdapter = (function () {
     }
     api.pages = {
       program: net(pageProgram), history: net(pageHistory), table: net(pageTable), matching: net(pageMatching), expenses: net(pageExpenses),
-      members: net(function (actor) { return readP('pendingLevels', actor); }),
+      // (146) หน้า ?view=levels ขอ includeConfirmed:true → data.confirmed = สมาชิกที่ยืนยันระดับแล้ว (memberId, nickname, verifiedLevel, memberType, version) ไม่มีเบอร์
+      members: net(function (actor, p) { return p && p.includeConfirmed ? readP('pendingLevels', actor, { includeConfirmed: true }) : readP('pendingLevels', actor); }),
       register: net(function (actor) { return readP('myProfile', actor); })
     };
 
@@ -1156,6 +1601,7 @@ var BadmintonApiAdapter = (function () {
     api.userTerms = userTerms;
     api.errorKind = errorKind;
     api.roleErrorText = roleErrorText;
+    api.profileErrorText = profileErrorText; // R4-B
     // R3-Y โหมดจริง: ไม่มีเซิร์ฟเวอร์จำลอง → เครื่องมือทดสอบที่แตะข้อมูลจำลองคืนค่าว่าง (ไม่ล่ม ไม่แตะข้อมูลจริง)
     if (gas) {
       ['exportState', 'demoSlip'].forEach(function (k) { api.devtools[k] = function () { return null; }; });
@@ -1194,7 +1640,7 @@ var BadmintonApiAdapter = (function () {
 
   return { SLIP_REASON: SLIP_REASON, createAdapter: createAdapter, thaiStatusText: thaiStatusText, ROLE_ACTIONS: ROLE_ACTIONS, localCan: localCan, hints: hints, COND_LABEL: COND_LABEL, PAIR_LABEL: PAIR_LABEL,
     describeError: describeError, userTerms: userTerms, errorKind: errorKind, COMMANDS: COMMANDS, slipUploadErrorText: slipUploadErrorText,
-    roleErrorText: roleErrorText, ROLE_TH_NAME: ROLE_TH_NAME, schemaOutdatedText: schemaOutdatedText };
+    roleErrorText: roleErrorText, ROLE_TH_NAME: ROLE_TH_NAME, schemaOutdatedText: schemaOutdatedText, profileErrorText: profileErrorText };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = BadmintonApiAdapter;

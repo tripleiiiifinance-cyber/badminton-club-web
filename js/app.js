@@ -34,7 +34,18 @@
     'dr-void': 1, 'set-cashier': 1, 'dk-add': 1, 'dk-restore': 1, 'dk-save': 1, 'dk-remove': 1, freeze: 1, 'self-freeze': 1, 'freeze-m': 1, 'issue-extras': 1,
     'pay-ok': 1, 'pay-no': 1, slip: 1, cslip: 1, 'slip-view': 1, 'save-price': 1, 'lv-ok': 1, 'register-dup-ok': 1, register: 1, 'modal-ok': 1,
     'role-grant': 1, 'role-revoke': 1, 'guest-add': 1, 'guest-dup-ok': 1, mtype: 1,
-    'ses-open': 1, 'ses-close': 1, 'ses-reopen': 1, join: 1, unjoin: 1, 'pay-manual': 1, 'arrive-pick': 1, 'me-save': 1 };
+    'ses-open': 1, 'ses-close': 1, 'ses-reopen': 1, join: 1, unjoin: 1, 'pay-manual': 1, 'arrive-pick': 1, 'me-save': 1,
+    // R4 ประลองยุทธ
+    'ev-apply': 1, 'ev-respond': 1, 'ev-withdraw': 1, 'ev-decide': 1, 'ev-start': 1, 'ev-slot': 1, 'ev-undo': 1, 'ev-confirm': 1, 'ev-send': 1, 'ev-return': 1,
+    'evf-save': 1, 'evf-publish': 1, 'ann-save': 1, 'ann-set': 1,
+    // R4 แชท 22: งานผู้จัดช่วงท้าย Season
+    'ev-close': 1, 'ev-cancel': 1, 'ev-reopen': 1, 'ev-decider': 1, 'ev-ms-save': 1, 'ev-review': 1, 'ev-wd': 1,
+    // R4-B: แก้ชื่อ/เบอร์ของตนเอง + ยืนยันระดับมือแบบรายการ
+    'prof-save': 1, 'prof-dup-ok': 1, 'lv-quick': 1, 'lv-edit-ok': 1,
+    // R4-C คำขอจัดคู่
+    'mr-submit': 1, 'mr-withdraw': 1, 'mra-ok': 1, 'mrr-ok': 1,
+    // R4-D (146): แก้ระดับของสมาชิกที่ยืนยันแล้ว
+    'lvc-ok': 1 };
   var BOOT_RETRY = { LIFF_INIT_TIMEOUT: 1, LOGIN_REDIRECT_TIMEOUT: 1, LIFF_INIT_FAILED: 1, LIFF_SDK_MISSING: 1 };
   // ---------- R3-AG ตัววัดเวลาเปิดแอป (หน่วยความจำเท่านั้น ไม่ส่งไปไหน ไม่เก็บลงเครื่อง) ----------
   var PERF = HOST.perf || window.BadmintonPerf || (function () {
@@ -105,7 +116,7 @@
     try { var s = JSON.parse(sessionStorage.getItem(STORE_STATE) || 'null'); return s && s.schema === 'bdm-proto-3' ? s : null; } catch (e) { return null; }
   }
   var params = parseHashParams();
-  if (LIVE) { delete params.role; delete params.persona; delete params.stage; delete params.dev; delete params.preview; delete params.reset; }
+  if (LIVE) { delete params.role; delete params.persona; delete params.stage; delete params.dev; delete params.preview; delete params.reset; delete params.ev; }
   if (params.reset === '1') {
     try { sessionStorage.removeItem(STORE_STATE); sessionStorage.removeItem(STORE_UI); } catch (e) { /* ignore */ }
     // ตัด reset=1 ออกจาก URL ทันที (แทนที่รายการประวัติเดิม) — ย้อนกลับ/ไปต่อ/รีเฟรชภายหลังต้องไม่ล้างข้อมูลทดสอบที่ทำไว้
@@ -135,6 +146,12 @@
   // ฉากทดสอบ (เช่น #/expenses?role=cashier&stage=bill-partial&reset=1) — เฉพาะสถานะใหม่จากข้อมูลสมมติ ไม่ทับสถานะที่บันทึกไว้
   if (LIVE) window.__bdmDev = null; // โหมดจริงไม่มีเครื่องมือตัวจับภาพ
   if (!LIVE && params.stage && !saved) window.__bdmDev.stageLog = api.devtools.stage(params.stage);
+  // R4 (แผน 1B): Home + ประลองยุทธ — ต้นแบบเปิดเสมอ (ข้อมูลสมมติจาก MOCK.eventServer ในหน่วยความจำ ?ev=open|ko|done|none|first)
+  // หน้าเว็บจริง (ขั้น 3): ต่อ homeView/eventView/eventAdminView ของเซิร์ฟเวอร์ผ่าน api.homePage/eventPage/eventCmd — ปิดได้ด้วย host eventUi:false
+  // ต้นแบบ ?ev=server = ใช้เซิร์ฟเวอร์จริงในหน่วยความจำ (commands-event.js) แทนข้อมูลสมมติ
+  var EVENT_UI = !LIVE || HOST.eventUi !== false;
+  var EVS = !LIVE && MOCK && typeof MOCK.eventServer === 'function' ? MOCK.eventServer(Date.now(), params.ev || 'open') : null;
+  if (params.ev === 'server') EVS = null;
   function saveState() { if (LIVE) return; try { sessionStorage.setItem(STORE_STATE, JSON.stringify(api.devtools.exportState())); } catch (e) { /* ignore */ } }
 
   // ---------- เส้นทาง ----------
@@ -142,15 +159,28 @@
   var ALL = ['player', 'organizer', 'admin', 'cashier'];
   var ROUTES = {
     // ไอคอน inline SVG (เส้น 24×24) — ไม่ใช้ฟอนต์ไอคอนภายนอก
-    program: { label: 'โปรแกรม', sub: 'สนาม 4 สนาม • คิวล่วงหน้า', icon: 'M4 5h16v14H4zM12 5v14M4 9.5h3M17 9.5h3M4 14.5h3M17 14.5h3', roles: ALL },
-    history: { label: 'เกมส์ย้อนหลัง', sub: 'ผลเกมที่จบแล้ว แยกตามวัน', icon: 'M12 7v5l3 2M4 12a8 8 0 1 0 2.3-5.7M4 4v3h3', roles: ALL },
-    matching: { label: 'จัดคู่', sub: 'จัดโปรแกรม • คิว • เริ่มเกม', icon: 'M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5', roles: ['organizer'] },
-    table: { label: 'คะแนน', sub: 'ตารางคะแนนและสถิติของฉัน', icon: 'M5 20V11M12 20V4M19 20v-7M3 20h18', roles: ALL },
-    expenses: { label: 'ค่าใช้จ่าย', sub: 'บิลและการชำระเงิน', subCashier: 'ตั้งค่า • เครื่องดื่ม • บันทึกลูกแบด • เช็คบิล', icon: 'M3 7a2 2 0 0 1 2-2h13v4M3 7v11a2 2 0 0 0 2 2h15V9H5a2 2 0 0 1-2-2zM16 14.5h.01', roles: ALL },
-    members: { label: 'ยืนยันระดับมือ', sub: 'สมาชิกใหม่รอยืนยันก่อนจัดลงเกม', icon: 'M12 3l2.4 1.8 3-.2.9 2.9 2.5 1.7-1 2.8 1 2.8-2.5 1.7-.9 2.9-3-.2L12 21l-2.4-1.8-3 .2-.9-2.9-2.5-1.7 1-2.8-1-2.8 2.5-1.7.9-2.9 3 .2zM8.5 12l2.5 2.5 4.5-5', roles: ['organizer', 'admin'], hidden: true },
-    register: { label: 'สมัครสมาชิก', sub: 'ฟอร์มสมัครผ่าน LINE (จำลอง)', icon: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 20a8 8 0 0 1 16 0', roles: ['newcomer', 'player', 'organizer', 'admin', 'cashier'], hidden: true }
+    // R4: Home + ประลองยุทธ (EVENT_UI) — ลิงก์เดิม #/program ฯลฯ ใช้ได้ตามเดิม
+    home: { label: 'Home', icon: 'M3 11.5 12 4l9 7.5M5.5 10v10h13V10M10 20v-5h4v5', roles: ALL },
+    event: { label: 'ประลองยุทธ', icon: 'M8 4h8v5a4 4 0 0 1-8 0zM8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4M12 13v3M9 20h6M10 16h4v4h-4z', roles: ALL },
+    program: { label: 'โปรแกรม', icon: 'M4 5h16v14H4zM12 5v14M4 9.5h3M17 9.5h3M4 14.5h3M17 14.5h3', roles: ALL },
+    history: { label: 'เกมส์ย้อนหลัง', icon: 'M12 7v5l3 2M4 12a8 8 0 1 0 2.3-5.7M4 4v3h3', roles: ALL },
+    matching: { label: 'จัดคู่', icon: 'M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5', roles: ['organizer'] },
+    table: { label: 'คะแนน', icon: 'M5 20V11M12 20V4M19 20v-7M3 20h18', roles: ALL },
+    expenses: { label: 'ค่าใช้จ่าย', icon: 'M3 7a2 2 0 0 1 2-2h13v4M3 7v11a2 2 0 0 0 2 2h15V9H5a2 2 0 0 1-2-2zM16 14.5h.01', roles: ALL },
+    members: { label: 'ยืนยันระดับมือ', icon: 'M12 3l2.4 1.8 3-.2.9 2.9 2.5 1.7-1 2.8 1 2.8-2.5 1.7-.9 2.9-3-.2L12 21l-2.4-1.8-3 .2-.9-2.9-2.5-1.7 1-2.8-1-2.8 2.5-1.7.9-2.9 3 .2zM8.5 12l2.5 2.5 4.5-5', roles: ['organizer', 'admin'], hidden: true },
+    register: { label: 'สมัครสมาชิก', icon: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 20a8 8 0 0 1 16 0', roles: ['newcomer', 'player', 'organizer', 'admin', 'cashier'], hidden: true },
+    // R4-B (136): หน้าตั้งค่า — เข้าจากไอคอนเฟืองมุมขวาบนเท่านั้น (ทุกบทบาทที่สมัครแล้ว)
+    settings: { label: 'ตั้งค่า', icon: 'GEAR', roles: ALL, hidden: true }
   };
-  if (LIVE) ROUTES.register.sub = 'ฟอร์มสมัครผ่าน LINE';
+  // ไอคอนเฟือง (เส้น 24×24 ชุดเดียวกับเมนู)
+  var GEAR = 'M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2zM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z';
+  ROUTES.settings.icon = GEAR;
+  if (!EVENT_UI) { delete ROUTES.home; delete ROUTES.event; }
+  // หน้าแรกเมื่อไม่มี hash = Home (X8) — ลิงก์เดิม #/program ฯลฯ ใช้ได้ตามเดิม
+  var DEFAULT_ROUTE = EVENT_UI ? 'home' : 'program';
+  // แท็บย่อยของประลองยุทธ (5 แท็บ ตามแผนผู้ใช้ข้อ 3)
+  var EV_TABS = [['register', 'ลงทะเบียน'], ['teams', 'รายชื่อ'], ['schedule', 'ตาราง'], ['standings', 'คะแนน'], ['reward', 'Reward']];
+  var EV_TAB_IDS = {}; EV_TABS.forEach(function (t) { EV_TAB_IDS[t[0]] = 1; });
   function icon(d, cls) { return '<svg class="' + (cls || 'ico') + '" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="' + d + '"/></svg>'; }
   var ICON = { plus: 'M12 5v14M5 12h14', minus: 'M5 12h14', dots: 'M12 5.5h.01M12 12h.01M12 18.5h.01', check: 'M5 12.5l4.5 4.5L19 7.5',
     edit: 'M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4', trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6', cup: 'M6 4h12l-1.5 16h-9zM6.5 9h11',
@@ -211,7 +241,15 @@
     // R3-AD แขก (ผู้จัด): ฟอร์มเพิ่มแขกหน้างาน / แขก LINE ที่สมัครแล้ว + ระดับที่เลือกตอนกด "มาแล้ว" (arrLv) — หน่วยความจำเท่านั้น
     guest: { open: false, mode: 'new', nickname: '', level: '', pick: '', pickLevel: '', err: '', dup: null }, arrLv: {},
     // R3-AF: ฟอร์มเปิดรอบ (แอดมิน) / รอบที่เพิ่งปิดในแอปนี้ (เปิดกลับได้) / ข้อความหลังเปิดรอบ / ผู้จัดเลือกคนที่ยังไม่ลงชื่อ — หน่วยความจำเท่านั้น
-    ses: { date: '', courts: '4', note: '', err: '', reopen: null }, sesNote: '', arrPick: '', arrPickLv: ''
+    ses: { date: '', courts: '4', note: '', err: '', reopen: null }, sesNote: '', arrPick: '', arrPickLv: '',
+    // R4: ประลองยุทธ (ค่าหน้าจอในหน่วยความจำเท่านั้น — ร่าง Event เก็บที่เซิร์ฟเวอร์ ไม่ใช้ localStorage)
+    ev: { season: '', tab: 'register', div: '', form: '', step: 1, inv: '', mine: false, phase: '', lstat: 'all', swapPick: null, undo: {}, apply: null, reason: {}, imgFail: {}, panel: '' },
+    // R4 แชท 22: หน้าตรวจทาน/ยืนยันของผู้จัด (ติ๊กยืนยัน, ลำดับที่ผู้จัดเรียงเอง, ทีมที่เปิดแผงถอนตัว, ข้อความเตือนในช่อง)
+    evx: { closeAck: false, cancelAck: false, reopenAck: false, wd: '', ms: {}, err: {}, celebrate: '' },
+    evf: null, annf: null, moreOpen: false,
+    // R4-B: ฟอร์มแก้ชื่อ/เบอร์ของตนเอง (หน่วยความจำเท่านั้น) / หน้าระดับมือของแอดมิน: '' = รายชื่อ+บทบาท, 'levels' = รายการรอยืนยัน
+    // lvEdit = แถวที่เปิดเลือกระดับอื่น { id, pick } • lvGone = แถวที่ยืนยันสำเร็จแล้ว (เล่นแอนิเมชันออกก่อนรายการใหม่มาถึง)
+    prof: null, mview: '', lvEdit: null, lvGone: {}, lvQ: '', lvShowConfirmed: false
   };
   if (params.role && ROLE_LABEL[params.role]) ui.role = params.role;
   if (params.persona) ui.persona = params.persona;
@@ -234,8 +272,23 @@
     ui.tb.tab = p.tab === 'mine' ? 'mine' : 'board';
     if (p.sort) { var s = p.sort.split('.'); ui.tb.sort = { key: s[0], dir: s[1] === 'asc' ? 'asc' : 'desc' }; }
     ui.hist.date = /^\d{4}-\d{2}-\d{2}$/.test(p.date || '') ? p.date : null;
+    // R4-B: #/members?view=levels = รายการรอยืนยันระดับมือ (ทางเข้าจากหน้าตั้งค่า) — ปุ่มย้อนกลับใช้ได้
+    ui.mview = routeFromHash() === 'members' && p.view === 'levels' ? 'levels' : '';
+    // R4: สถานะหน้าประลองยุทธอยู่ใน URL (ปุ่มย้อนกลับของ LINE/เบราว์เซอร์ใช้ได้)
+    if (ROUTES.event && routeFromHash() === 'event') {
+      var ns = p.season || '';
+      if (ns !== ui.ev.season) { ui.ev.apply = null; ui.ev.swapPick = null; ui.ev.phase = ''; }
+      ui.ev.season = ns; ui.ev.tab = EV_TAB_IDS[p.tab] ? p.tab : 'register'; ui.ev.div = p.div || '';
+      ui.ev.form = p.form || ''; ui.ev.step = +p.step >= 1 && +p.step <= 3 ? +p.step : 1; ui.ev.inv = p.inv || '';
+      // แชท 22: หน้าตรวจทานของผู้จัดอยู่ใน URL (ปุ่มย้อนกลับ = ออกจากหน้าตรวจทาน) — เปลี่ยนหน้าแล้วล้างติ๊กยืนยัน/ข้อความเตือน
+      var np = /^(close|cancel|reopen)$/.test(p.panel || '') ? p.panel : '';
+      if (np !== ui.ev.panel) { ui.evx.closeAck = false; ui.evx.cancelAck = false; ui.evx.reopenAck = false; ui.evx.err = {}; }
+      ui.ev.panel = np;
+      if (ui.ev.inv) ui.ev.tab = 'register';
+      if (!ui.ev.form) ui.evf = null;
+    }
   }
-  function routeFromHash() { var r = (location.hash || '').replace(/^#\/?/, '').split('?')[0]; return ROUTES[r] ? r : 'program'; }
+  function routeFromHash() { var r = (location.hash || '').replace(/^#\/?/, '').split('?')[0]; return ROUTES[r] ? r : DEFAULT_ROUTE; }
   function go(route, extra) {
     var q = [];
     Object.keys(extra || {}).forEach(function (k) { if (extra[k] != null && extra[k] !== '') q.push(k + '=' + encodeURIComponent(extra[k])); });
@@ -336,17 +389,22 @@
     }
     if (r === 'table') {
       var t = { table: api.pages.table(a, { scope: ui.tb.scope, otherId: ui.tb.other || null }) };
-      if (ui.tb.tab === 'mine' && ui.prefsLoadedFor === a.memberId) t.prefs = api.prefsView(a, {});
       return t;
     }
     if (r === 'expenses') return { exp: api.pages.expenses(a) };
     if (r === 'members') {
-      var mo = { members: api.pages.members(a) };
+      // (146) หน้ายืนยันระดับมือ (ผู้จัดเสมอ / แอดมินที่ ?view=levels) ขอรายชื่อที่ยืนยันแล้วด้วย เพื่อแก้ระดับได้ทุกเมื่อ
+      var mo = { members: api.pages.members(a, { includeConfirmed: ui.lvShowConfirmed && (ui.mview === 'levels' || ui.role !== 'admin') }) };
       // จัดการบทบาท: แอดมินเท่านั้น (เซิร์ฟเวอร์ตรวจสิทธิ์ role.grant ซ้ำ) — ผู้จัดไม่ขอข้อมูลนี้
       if (ui.role === 'admin' && typeof api.roleAdminView === 'function') mo.roles = api.roleAdminView(a);
       return mo;
     }
     if (r === 'register') return { register: api.pages.register(a) };
+    // R4-B: หน้าตั้งค่า = myProfile ของตนเองเท่านั้น (จำนวนคนรอยืนยันระดับนับจากรายชื่อสาธารณะใน sessionInfo — ไม่ขอเพิ่ม)
+    // R4-D (145): เงื่อนไขการเล่นของฉันย้ายจากหน้าคะแนนมาหน้าตั้งค่า — prefsView ของตนเอง ขอเมื่อกด "แก้ไขเงื่อนไขการเล่น" เท่านั้น (เหมือนเดิม)
+    if (r === 'settings') { var so = { profile: api.pages.register(a) }; if (ui.prefsLoadedFor === a.memberId) so.prefs = api.prefsView(a, {}); return so; }
+    if (r === 'home') return { home: evApi.home(a) };
+    if (r === 'event') return { event: evApi.event(a, { eventId: (ui.ev.form && ui.ev.form !== 'new' ? ui.ev.form : ui.ev.season) || null, divisionId: ui.ev.div || null, inv: ui.ev.inv || null }) };
     return {};
   }
   /** ข้อมูลรอบ + ตัวตนจากเซิร์ฟเวอร์ → view ของหน้าจอ (ป้ายสิทธิ์ใช้ซ่อนปุ่มเท่านั้น เซิร์ฟเวอร์ตรวจซ้ำทุกคำสั่ง) */
@@ -386,7 +444,10 @@
     if (LIVE) {
       // R3-AB: มุมมองรวม boot = 1 คำขอ (sessionInfo + มุมมองของหน้านี้) — pageRequest ด้านล่างได้ผลจากหน่วยความจำของ adapter ไม่ยิงซ้ำ
       // R3-AC: สลับหน้า/ตัวกรอง (useCache) และผล boot+prefetch ยังใช้ได้ → sessionInfo จากหน่วยความจำ (0 คำขอ); อัปเดตเงียบ/ลองใหม่/หลังคำสั่ง = boot ใหม่เสมอ
-      var bootOpts = { route: ui.route, dateBkk: ui.route === 'history' ? ui.hist.date : null, scope: ui.route === 'table' ? ui.tb.scope : null, otherId: ui.route === 'table' ? ui.tb.other || null : null };
+      // R4-B: หน้าตั้งค่าใช้ myProfile ชุดเดียวกับหน้า register (เซิร์ฟเวอร์ส่งในคำขอ boot เดียว)
+      var bootOpts = { route: ui.route === 'settings' ? 'register' : ui.route, dateBkk: ui.route === 'history' ? ui.hist.date : null, scope: ui.route === 'table' ? ui.tb.scope : null, otherId: ui.route === 'table' ? ui.tb.other || null : null };
+      // R4: หน้าประลองยุทธขอ Season ที่เลือก + คำเชิญจากลิงก์ในคำขอเดียว (ไม่ระบุ = รายการปัจจุบัน)
+      if (ui.route === 'event') { var evq = (ui.ev.form && ui.ev.form !== 'new' ? ui.ev.form : ui.ev.season) || null; if (evq) bootOpts.eventId = evq; if (ui.ev.inv) bootOpts.inv = ui.ev.inv; }
       // (101) อัปเดตเงียบทุก 20 วิ = ขอแค่หน้าปัจจุบัน (ไม่ขอ prefetch — ลดข้อมูลบนเน็ตมือถือ) adapter อัปเดตเฉพาะช่องของหน้านั้นใน map เดิม
       if (lite) bootOpts.prefetch = false;
       var cached = !!useCache && typeof api.hasPreload === 'function' && api.hasPreload();
@@ -491,6 +552,10 @@
           else if (k === 'roles') ui.page.rolesErr = extra[k] || { ok: false, code: 'BAD_RESPONSE' }; // เซิร์ฟเวอร์ยังไม่มีมุมมองบทบาท/อ่านไม่สำเร็จ = มอบได้อย่างเดียว ไม่ทำให้ทั้งหน้าผิดพลาด
           else if (k !== 'prefs') ui.pageError = extra[k];
         });
+        decorateEventGames();
+        // (147 ข้อ 3) จำนวนคำขอรออนุมัติ — จาก matchingView ที่หน้า Program/จัดคู่โหลดอยู่แล้ว
+        var mrc = ui.page.matching ? ui.page.matching.matchRequestCount : ui.page.program ? ui.page.program.matchRequestCount : undefined;
+        if (mrc != null) ui.mrCount = mrc;
         if (ui.page.prefs && (!ui.prefsForm || ui.prefsForm.memberId !== ui.page.prefs.memberId || opt2.resetPrefs)) ui.prefsForm = prefsToForm(ui.page.prefs);
         // คำสั่งที่ล้มเหลวตอนเน็ตหลุดยังคงข้อความ + ปุ่มลองอีกครั้งไว้ (ไม่ส่งซ้ำเอง)
         if (opt2.clearOffline && ui.banner && ui.banner.kind === 'offline') { if (ui.banner.cmd) ui.banner.message = 'เน็ตกลับมาแล้ว • คำสั่งก่อนหน้ายังไม่ได้บันทึก กดลองอีกครั้ง'; else ui.banner = null; }
@@ -714,23 +779,24 @@
   function header() {
     var v = ui.view, who = v && v.actor ? plainName(v.actor.memberId) : '';
     // โหมดจริง: ไม่มีป้าย "ข้อมูลทดสอบ" และแถบเครื่องมือทดสอบ (สลับบทบาท/จำลองเน็ต/รีเซ็ต)
+    // R4-B: เฟือง = ทางเข้าตั้งค่าทางเดียว (แทนลิงก์ "ระดับมือ / บทบาท" เดิม) — โหมดจริงแสดงเมื่อรู้ตัวตนแล้วเท่านั้น
+    var gl = !LIVE || (bootError && !readOnly()) || authBlank() || !ui.view || !ui.view.actor ? '' : gearHtml();
     if (LIVE) {
-      return '<div class="appheader"><header class="topbar"><span class="brand">ก๊วนแบด 4 สนาม</span>' +
+      return '<div class="appheader"><header class="topbar' + (gl ? ' has-gear' : '') + '"><span class="brand">ก๊วนแบด 4 สนาม</span>' +
         // (52) LIFF ไม่พร้อม/หมดเวลา = ยังไม่รู้ตัวตน → ไม่แสดงป้ายบทบาท
         // R3-AB: จอโครงร่างระหว่างรอ boot (ยังไม่มีข้อมูลตัวตนจากเซิร์ฟเวอร์) ไม่แสดงป้ายบทบาทค่าเริ่ม "สมาชิก" ที่อาจผิด
         // QA-60: หยุดเพราะยืนยันตัวตนไม่ได้ (เช่นไม่มีสิทธิ์ openid) = ยังไม่รู้ตัวตนเช่นกัน → ไม่แสดงป้ายบทบาท/ลิงก์ผู้จัด
         // QA-66: ดูได้อย่างเดียว = ข้อมูล (และตัวตนที่เซิร์ฟเวอร์ตรวจ token แล้ว) ยังอยู่บนจอ → คงป้ายบทบาท
         ((bootError && !readOnly()) || authBlank() || !ui.view ? '' : '<span class="role-now">' + esc(ROLE_LABEL[ui.role]) + (who ? ' • ' + esc(who) : '') + '</span>') +
-        (!authBlank() && can('level.confirm') ? '<a class="hdr-link" href="#/members">' + (isAdmin() ? 'ระดับมือ / บทบาท' : 'ยืนยันระดับมือ') + '</a>' : '') +
-        '</header></div>';
+        gl + '</header></div>';
     }
     var sim = api.devtools.getSimulation();
     var personaOpts = v ? v.members.filter(function (m) { return m.levelStatus !== 'pending'; }).map(function (m) { return opt(m.memberId, m.nickname + ' #' + m.memberId + ' (' + (m.level || '?') + ')', ui.persona === m.memberId); }).join('') : '';
     var standin = api.devtools.pendingWork().map(function (x) { return x.name; });
-    return '<div class="appheader"><header class="topbar">' +
+    var gp = ui.role !== 'newcomer' && v && v.actor ? gearHtml() : '';
+    return '<div class="appheader"><header class="topbar' + (gp ? ' has-gear' : '') + '">' +
       '<span class="brand">ก๊วนแบด 4 สนาม</span><span class="test-badge">ข้อมูลทดสอบ</span>' +
-      '<span class="role-now">' + esc(ROLE_LABEL[ui.role]) + (who ? ' • ' + esc(who) : '') + '</span>' +
-      (can('level.confirm') ? '<a class="hdr-link" href="#/members">' + (isAdmin() ? 'ระดับมือ / บทบาท' : 'ยืนยันระดับมือ') + '</a>' : '') +
+      '<span class="role-now">' + esc(ROLE_LABEL[ui.role]) + (who ? ' • ' + esc(who) : '') + '</span>' + gp +
       '</header>' +
       '<details class="devbar"' + (ui.devOpen ? ' open' : '') + ' id="devbar"><summary>เครื่องมือทดสอบ: สลับบทบาท / จำลองเน็ตหลุด / บันทึกชนกัน</summary><div class="devgrid">' +
       '<label>บทบาท<select data-model="role">' + Object.keys(ROLE_LABEL).map(function (r) { return opt(r, ROLE_LABEL[r], ui.role === r); }).join('') + '</select></label>' +
@@ -745,9 +811,18 @@
       '<p class="engines">' + esc('คำสั่ง/สิทธิ์/ข้อมูล: โค้ดเซิร์ฟเวอร์จริง (src/server) ในหน่วยความจำเบราว์เซอร์ — ยังไม่เชื่อม Apps Script / Sheets / LINE จริง') +
       (standin.length ? '<br>ส่วนแทนชั่วคราว (รอเซิร์ฟเวอร์): ' + esc(standin.join(', ')) : '') + '</p></div></details></div>';
   }
+  /** R4-B (136): ไอคอนเฟืองมุมขวาบน → หน้าตั้งค่า (มีจุดเตือนเมื่อมีคนรอยืนยันระดับมือ สำหรับผู้จัด/แอดมิน) */
+  function gearHtml() {
+    var n = can('level.confirm') ? pendingCount() : 0, cur = ui.route === 'settings';
+    return '<a class="hdr-gear' + (cur ? ' on' : '') + '" href="#/settings" aria-label="ตั้งค่า' + (n ? ' (มี ' + n + ' คนรอยืนยันระดับมือ)' : '') + '"' + (cur ? ' aria-current="page"' : '') + '>' +
+      icon(GEAR, 'ico gear-ico') + (n ? '<span class="gear-dot" aria-hidden="true">' + (n > 9 ? '9+' : n) + '</span>' : '') + '</a>';
+  }
+  /** จำนวนคนรอยืนยันระดับมือ จากรายชื่อสาธารณะใน sessionInfo (ไม่ขอข้อมูลเพิ่ม) */
+  function pendingCount() { return ((ui.view && ui.view.members) || []).filter(function (m) { return m.levelStatus === 'pending'; }).length; }
   function navHtml() {
+    if (EVENT_UI && ui.role !== 'newcomer') return navHtml5();
     return '<nav class="nav" aria-label="เมนูหลัก">' + navItems().map(function (r) {
-      return '<a href="#/' + r + '"' + (ui.route === r ? ' aria-current="page"' : '') + '><span class="nav-ico">' + icon(ROUTES[r].icon, 'ico') + '</span><span>' + esc(ROUTES[r].label) + '</span></a>';
+      return '<a href="#/' + r + '"' + (ui.route === r ? ' aria-current="page"' : '') + '><span class="nav-ico">' + icon(ROUTES[r].icon, 'ico') + mrDot(r) + '</span><span>' + esc(ROUTES[r].label) + '</span></a>';
     }).join('') + '</nav>';
   }
   /** QA-66: แถบเตือนถาวร (ปิดไม่ได้) เมื่อเชื่อม LINE ไม่สำเร็จหลังข้อมูลขึ้นจอแล้ว + ปุ่ม "ลองใหม่" (โหลดหน้าใหม่) */
@@ -821,20 +896,22 @@
     if (ui.pageError) { var k = api.errorKind(ui.pageError); return stateFrame(k === 'invalid' ? 'error' : k, ui.pageError.message); }
     if (ui.loading) return stateFrame('loading');
     // QA-66: ดูได้อย่างเดียว + เปลี่ยนไปหน้าที่ยังไม่ได้โหลด → ไม่ยิงคำขอ บอกตรง ๆ (ไม่ขึ้น "ยังไม่มีรายการ" ที่ผิด)
-    if (readOnly() && !ui.page[{ expenses: 'exp' }[r] || r]) return stateFrame('error', 'หน้านี้ยังไม่ได้โหลด เพราะเชื่อม LINE ไม่สำเร็จ ตรวจสัญญาณเน็ตแล้วกด "ลองใหม่"', typeof HOST.retry === 'function' ? 'boot-retry' : null, 'ยังเปิดหน้านี้ไม่ได้');
+    if (readOnly() && !ui.page[{ expenses: 'exp', settings: 'profile' }[r] || r]) return stateFrame('error', 'หน้านี้ยังไม่ได้โหลด เพราะเชื่อม LINE ไม่สำเร็จ ตรวจสัญญาณเน็ตแล้วกด "ลองใหม่"', typeof HOST.retry === 'function' ? 'boot-retry' : null, 'ยังเปิดหน้านี้ไม่ได้');
     var pre = ui.preview === 'conflict' ? '<div class="banner conflict" role="alert"><span class="msg"><span class="tag">บันทึกชนกัน:</span> มีการแก้ไขจากอีกเครื่องพร้อมกัน ระบบโหลดข้อมูลล่าสุดแล้ว กรุณาตรวจแล้วลองอีกครั้ง (ตัวอย่าง)</span></div>' : '';
     if (noSession() && NEEDS_SID[r]) return pre + noSessionPage(); // R3-AF
-    return pre + ({ program: pageProgram, history: pageHistory, matching: pageMatching, table: pageTable, expenses: pageExpenses, members: pageMembers, register: pageRegister }[r])();
+    return pre + ({ home: pageHome, event: pageEvent, program: pageProgram, history: pageHistory, matching: pageMatching, table: pageTable, expenses: pageExpenses, members: pageMembers, register: pageRegister, settings: pageSettings }[r])();
   }
   function render() {
     var app = document.getElementById('app');
     var ae = document.activeElement, fk = ae && ae.getAttribute && ae.getAttribute('data-fk'), selS = null;
     if (fk && typeof ae.selectionStart === 'number') selS = ae.selectionStart;
     document.body.setAttribute('data-route', ui.route);
-    var R = ROUTES[ui.route], sub = ui.route === 'expenses' && ui.role === 'cashier' ? R.subCashier : R.sub;
+    var R = ROUTES[ui.route];
+    // R4-B: หน้าระดับมือของแอดมิน (รายชื่อ + บทบาท) ใช้ชื่อหน้าตามที่ผู้ใช้เห็นในหน้าตั้งค่า
+    if (ui.route === 'members' && isAdmin() && ui.mview !== 'levels') R = Object.assign({}, R, { label: 'ระดับมือ / บทบาท' });
     var enter = ui.animate && !ui.loading;
     app.innerHTML = header() + '<main id="main"' + (enter ? ' class="enter"' : '') + '><div class="pagehead"><span class="ph-ico" aria-hidden="true">' + icon(R.icon, 'ico') + '</span>' +
-      '<div class="ph-text"><h1>' + esc(R.label) + '</h1>' + (sub ? '<p class="ph-sub">' + esc(sub) + '</p>' : '') + '</div><span id="refresh-ind" class="refreshing" aria-live="polite"></span></div>' +
+      '<div class="ph-text"><h1>' + esc(R.label) + '</h1></div><span id="refresh-ind" class="refreshing" aria-live="polite"></span></div>' +
       bannerHtml() + pageHtml() +
       // R3-AG: ป้ายรุ่น (แตะ 5 ครั้ง = เปิด/ปิดแถบวัดเวลา) — หน้าเว็บจริงเท่านั้น
       (LIVE ? '<p class="ver-line"><button type="button" class="ver-tag" data-act="ver-tap" aria-label="รุ่นหน้าเว็บ ' + esc(APP_VER) + '">รุ่น ' + esc(APP_VER) + '</button></p>' : '') +
@@ -946,7 +1023,7 @@
     var ids = busy ? [c.teamA[0], c.teamA[1], c.teamB[0], c.teamB[1]].map(function (p) { return p ? p.memberId : null; }) : [];
     var labels = busy ? ids.map(function (id, i) { return courtLabel(id, i, players, c.gameId); }).join('') : '<span class="court-free">สนามว่าง</span>';
     var open = busy && ui.prog.open[c.gameId];
-    return '<article class="card court' + (busy ? '' : ' free') + '" data-court="' + c.courtId + '">' + head +
+    return '<article class="card court' + (busy ? '' : ' free') + '" data-court="' + c.courtId + '">' + head + (busy ? evTagHtml(c) : '') +
       '<div class="court-box">' + courtSvg() + labels + '</div>' + (open ? '<div class="fullnames" role="status">' + matchup(c.teamA, c.teamB, { me: meId() }) + '</div>' : '') +
       (c.needsReplacement ? '<p class="small">' + badge('ต้องหาคนแทน', 'b-warn') + '</p>' : '') + '</article>';
   }
@@ -965,7 +1042,7 @@
       (isNext ? '<span class="next-ribbon">คิวถัดไป • ลงสนามเป็นเกมต่อไป</span>' : '') +
       '<div class="qno">' + (calledCourt ? '<small>สนาม</small>' + calledCourt : '<small>คิว</small>' + q.position) + '</div>' +
       '<div class="qbody">' + matchup(q.teamA, q.teamB, { me: meId() }) +
-      '<div class="qmeta">' + (gameNo(q) ? badge(gameNo(q), 'b-muted') : '') + st + (q.label ? badge(q.label, 'b-muted') : '') + (q.needsReplacement ? badge('ต้องหาคนแทน', 'b-warn') : '') + (q.waitingForPlayers ? badge('รอผู้เล่นจากสนามอื่น', 'b-warn') : '') + '</div></div></li>';
+      '<div class="qmeta">' + evTagHtml(q) + (gameNo(q) ? badge(gameNo(q), 'b-muted') : '') + st + (q.label ? badge(q.label, 'b-muted') : '') + (q.needsReplacement ? badge('ต้องหาคนแทน', 'b-warn') : '') + (q.waitingForPlayers ? badge('รอผู้เล่นจากสนามอื่น', 'b-warn') : '') + '</div></div></li>';
   }
   function restControl(me) {
     // ปุ่มเดียว "พัก" / "กลับมาเล่น" (P2) — กดพักระหว่างเล่น = เล่นเกมนี้จนจบแล้วไม่ถูกจัดต่อ
@@ -1037,11 +1114,11 @@
   function noSessionPage() {
     if (!isAdmin()) {
       return '<section class="card no-ses" aria-labelledby="ns-t">' + cardHead('ns-t', 'calendar', 'ยังไม่มีรอบเปิด') +
-        '<p>ตอนนี้ยังไม่มีรอบนัดที่เปิดอยู่ • รอแอดมินเปิดรอบ แล้วกลับมาลงชื่อที่หน้านี้</p>' +
-        '<p class="small muted">ระหว่างนี้ดูผลเกมย้อนหลังและตารางคะแนนได้ตามปกติ</p></section>';
+        '<p>ตอนนี้ยังไม่มีรอบนัดที่เปิดอยู่</p>' +
+        '</section>';
     }
     var f = ui.ses, h = '<section class="card no-ses ses-open" aria-labelledby="ns-t">' + cardHead('ns-t', 'calendar', 'ยังไม่มีรอบเปิด • เปิดรอบใหม่') +
-      '<p class="small muted">เปิดได้ทีละ 1 รอบ • สมาชิกลงชื่อรอบได้หลังเปิด • มอบผู้จัดของรอบได้ที่หน้า "ระดับมือ / บทบาท"</p>';
+      '';
     if (ui.sesNote) h += '<p class="note ok" role="status">' + esc(ui.sesNote) + '</p>';
     h += '<div class="ses-grid"><label class="field"><span>วันที่ของรอบ *</span><input type="date" data-model="ses.date" value="' + esc(f.date || todayBkk()) + '"></label>' +
       '<label class="field"><span>จำนวนสนาม</span><select data-model="ses.courts">' + [4, 3, 2, 1].map(function (n) { return opt(String(n), n + ' สนาม', String(f.courts || '4') === String(n)); }).join('') + '</select></label></div>' +
@@ -1052,7 +1129,7 @@
     // ไม่มีค่าจากเซิร์ฟเวอร์ → วันที่ที่เซิร์ฟเวอร์เพิ่งตอบว่ามีรอบแล้ว (SESSION_EXISTS) เท่านั้น; เซิร์ฟเวอร์ตรวจ NOT_LATEST_SESSION เองอีกชั้น
     var lc = ui.view.lastClosed && ui.view.lastClosed.sessionId ? { sessionId: ui.view.lastClosed.sessionId, date: ui.view.lastClosed.date || ui.view.lastClosed.sessionId.replace(/^S/, '') } : null;
     var re = lc || f.reopen;
-    if (re) h += '<div class="reopen"><p class="small">รอบวันที่ ' + esc(thDate(re.date) || re.date) + ' ปิดไปแล้ว • ถ้าปิดผิด เปิดกลับได้ (ข้อมูลเกมและบิลอยู่ครบ)</p>' +
+    if (re) h += '<div class="reopen"><p class="small">รอบวันที่ ' + esc(thDate(re.date) || re.date) + ' ปิดไปแล้ว</p>' +
       btn('เปิดรอบ ' + (thDate(re.date) || re.date) + ' อีกครั้ง', 'ses-reopen', { cls: 'sm', key: 'session', data: { s: re.sessionId, d: re.date } }) + '</div>';
     return h + '</section>';
   }
@@ -1062,7 +1139,117 @@
     return '<section class="card ses-admin" aria-labelledby="sa-t">' + cardHead('sa-t', 'calendar', 'รอบที่เปิดอยู่', '<span class="small muted">' + esc(thDate(s.date) || s.label || '') + '</span>') +
       (ui.sesNote ? '<p class="note ok" role="status">' + esc(ui.sesNote) + '</p>' : '') +
       '<div class="btn-row">' + btn('ปิดรอบ', 'ses-close', { cls: 'sm danger', key: 'session', aria: 'ปิดรอบวันที่ ' + (thDate(s.date) || '') }) + '</div>' +
-      '<p class="small muted">ปิดรอบแล้ว คนเก็บเงินยังรับชำระ/ยืนยันสลิปของบิลเดิมได้ • เปิดกลับได้ถ้าปิดผิด</p></section>';
+      '</section>';
+  }
+
+  // ======================================================================
+  // R4-C (138–140): คำขอจัดคู่ — สมาชิกเลือก 3 คน + ตัวเองเป็นคู่ A/B ส่งให้ผู้จัดของรอบอนุมัติเข้าคิว
+  // ข้อมูล: programView.myMatchRequests / requestCandidates • matchingView.matchRequests / matchRequestCount (ไม่มีคำขอเพิ่มต่อหน้า)
+  // ======================================================================
+  var MR_STATUS_CLS = { pending: 'b-warn', approved: 'b-ok', rejected: 'b-muted', withdrawn: 'b-muted', expired: 'b-muted' };
+  var MR_NOTE_MAX = 100;
+  function mrPerson(id, cands) {
+    var c = (cands || []).filter(function (x) { return x.memberId === id; })[0];
+    if (c) return { memberId: c.memberId, nickname: c.nickname, level: c.level };
+    var m = memberMap()[id];
+    return id ? { memberId: id, nickname: m ? m.nickname : plainName(id), level: m ? m.level : null } : null;
+  }
+  function mrSums(A, B) {
+    var all = A.concat(B);
+    if (all.some(function (p) { return !p || !L.isLevel(p.level); })) return null;
+    return L.teamDelta([A[0].level, A[1].level], [B[0].level, B[1].level]);
+  }
+  /** แถวคำขอหนึ่งรายการ (ใช้ทั้งหน้าสมาชิกและหน้าผู้จัด) */
+  function mrMatch(r) { return matchup(r.teamA, r.teamB, { me: meId() }); }
+  function mrRowMember(r) {
+    var info = [];
+    if (r.status === 'approved' && r.queuePosition) info.push('<b class="mr-pos">คิวที่ ' + r.queuePosition + '</b>');
+    else if (r.status === 'approved' && r.gameSeq != null) info.push('เกมส์ ' + esc(r.gameSeq));
+    if (r.status === 'rejected' && r.reason) info.push('เหตุผล: ' + esc(r.reason));
+    if (r.status === 'expired') info.push(r.expiredCode === 'SESSION_CLOSED' ? 'รอบปิดแล้ว' : 'มีคนในคู่เข้าคิว/สนามแล้ว');
+    if (r.note) info.push('“' + esc(r.note) + '”');
+    return '<li class="mr-item st-' + esc(r.status) + '" id="mr-' + esc(r.requestId) + '"><div class="mr-top">' + badge(r.statusText || r.status, MR_STATUS_CLS[r.status] || 'b-muted') +
+      '<span class="small muted">' + esc(r.requestedTimeBkk || (r.requestedAt ? hhmm(r.requestedAt) : '')) + (r.requestedBy && r.requestedBy.nickname ? ' • ' + esc(r.requestedBy.nickname) : '') + '</span></div>' +
+      mrMatch(r) + (info.length ? '<p class="small mr-info">' + info.join(' • ') + '</p>' : '') +
+      (r.canWithdraw ? '<div class="btn-row">' + btn('ถอนคำขอ', 'mr-withdraw', { cls: 'sm ghost', key: 'mr-w:' + r.requestId, data: { id: r.requestId } }) + '</div>' : '') + '</li>';
+  }
+  function matchRequestCard(d) {
+    if (!d.requestsSupported || !myId()) return '';
+    var mine = d.myMatchRequests || [], cands = d.requestCandidates || [];
+    var self = cands.filter(function (x) { return x.memberId === myId(); })[0];
+    var hasPending = mine.some(function (r) { return r.status === 'pending'; });
+    var f = ui.mr && ui.mr.sid === d.sessionId ? ui.mr : null;
+    if (!mine.length && !self && !f) return '';
+    var canOpen = !!self && !self.hasPendingRequest && !hasPending;
+    var h = '<section class="card mr-card" aria-labelledby="mr-t">' + cardHead('mr-t', 'swap', 'ขอจัดคู่',
+      f ? '' : btn(icon(ICON.plus || 'M12 5v14M5 12h14') + '<span>ขอจัดคู่</span>', 'mr-open', { html: true, cls: 'sm primary', disabled: !canOpen, title: canOpen ? '' : (hasPending || (self && self.hasPendingRequest) ? 'มีคำขอรออนุมัติอยู่แล้ว' : 'ยังไม่พร้อมเล่น') }));
+    if (f) h += mrComposer(f, cands);
+    if (mine.length) h += '<ul class="mr-list" role="list">' + mine.map(mrRowMember).join('') + '</ul>';
+    return h + '</section>';
+  }
+  function mrComposer(f, cands) {
+    var slots = f.A.concat(f.B), picked = {}, busy = !!ui.pending['mr-submit'];
+    slots.forEach(function (id) { if (id) picked[id] = true; });
+    var P = slots.map(function (id) { return mrPerson(id, cands); });
+    var s = mrSums(P.slice(0, 2), P.slice(2));
+    function slot(i) {
+      var p = P[i], self = slots[i] === myId(), act = f.at === i;
+      return '<button type="button" class="mr-slot' + (p ? ' filled' : '') + (act ? ' on' : '') + (self ? ' self' : '') + '" data-act="mr-slot" data-i="' + i + '" aria-pressed="' + act + '"' + (self || busy ? ' disabled' : '') +
+        ' aria-label="' + (i < 2 ? 'คู่ A' : 'คู่ B') + ' ช่อง ' + (i % 2 + 1) + (p ? ' ' + esc(p.nickname) + (self ? ' (คุณ)' : '') : ' ว่าง') + '">' +
+        (p ? '<span class="mr-sn">' + esc(p.nickname) + '</span>' + lv(p.level) : '<span class="mr-plus" aria-hidden="true">+</span><span class="small muted">เลือก</span>') + '</button>';
+    }
+    var q = (f.q || '').trim().toLowerCase();
+    var list = cands.filter(function (c) { return c.memberId !== myId() && (!q || String(c.nickname).toLowerCase().indexOf(q) !== -1); });
+    var ready = slots.every(Boolean);
+    return '<div class="mr-compose">' +
+      '<div class="mr-court"><div class="mr-team ta"><span class="mr-tl">คู่ A</span>' + slot(0) + slot(1) + '</div>' +
+      '<div class="mr-vs">' + (s ? '<b>' + s.sumA + ' : ' + s.sumB + '</b><small>ต่าง ' + s.delta + '</small>' : '<b>VS</b>') + '</div>' +
+      '<div class="mr-team tb"><span class="mr-tl">คู่ B</span>' + slot(2) + slot(3) + '</div></div>' +
+      '<div class="btn-row mr-tools">' + btn('⇄ สลับคู่', 'mr-swap', { cls: 'sm ghost', disabled: busy }) + btn('ล้าง', 'mr-clear', { cls: 'sm ghost', disabled: busy }) + '</div>' +
+      '<label class="sr-only" for="mr-q">ค้นหาชื่อ</label><input id="mr-q" type="search" placeholder="ค้นหาชื่อ" data-model="mr.q" data-fk="mrq" value="' + esc(f.q || '') + '">' +
+      (list.length ? '<div class="mr-cands" role="group" aria-label="เลือกผู้เล่น">' + list.map(function (c) {
+        var on = !!picked[c.memberId], dis = c.hasPendingRequest || busy;
+        return '<button type="button" class="mr-cand' + (on ? ' on' : '') + (c.hasPendingRequest ? ' held' : '') + '" data-act="mr-pick" data-id="' + esc(c.memberId) + '" aria-pressed="' + on + '"' + (dis ? ' disabled' : '') +
+          (c.hasPendingRequest ? ' title="มีคำขอรออนุมัติอยู่แล้ว"' : '') + '>' + lv(c.level) + '<span>' + esc(c.nickname) + '</span>' + (c.hasPendingRequest ? '<small>มีคำขอแล้ว</small>' : '') + '</button>';
+      }).join('') + '</div>' : '<p class="muted">' + (q ? 'ไม่พบชื่อนี้' : 'ยังไม่มีคนที่พร้อมเล่น') + '</p>') +
+      '<label class="field mr-note"><span>หมายเหตุ</span><textarea maxlength="' + MR_NOTE_MAX + '" rows="2" data-model="mr.note" data-fk="mrn"' + (busy ? ' disabled' : '') + '>' + esc(f.note || '') + '</textarea>' +
+      '<small class="muted mr-cnt">' + (f.note || '').length + '/' + MR_NOTE_MAX + '</small></label>' +
+      '<div class="btn-row mr-acts">' + btn('ยกเลิก', 'mr-cancel', { cls: 'ghost', disabled: busy }) +
+      btn(icon(ICON.check) + '<span>ส่งคำขอ</span>', 'mr-submit', { html: true, cls: 'primary', key: 'mr-submit', disabled: !ready }) + '</div></div>';
+  }
+  /** ผู้จัดของรอบ: คำขอที่รออนุมัติ — อนุมัติ (เลือกตำแหน่ง ค่าเริ่มท้ายคิว) / ปฏิเสธ (เหตุผลสั้น) */
+  function matchRequestsSection(d) {
+    var list = d.matchRequests || [];
+    if (!list.length) return '';
+    var n = d.queue.length;
+    return '<section class="card mr-org" aria-labelledby="mro-t">' + cardHead('mro-t', 'swap', 'คำขอจัดคู่', '<span class="mr-count" aria-label="' + list.length + ' คำขอ">' + list.length + '</span>') +
+      '<ul class="mr-list" role="list">' + list.map(function (r) {
+        var key = 'mr-o:' + r.requestId, busy = !!ui.pending[key], ap = ui.mra && ui.mra.id === r.requestId ? ui.mra : null;
+        var h = '<li class="mr-item st-pending' + (ap ? ' open' : '') + '" id="mro-' + esc(r.requestId) + '"><div class="mr-top"><span class="mr-by">' + esc(r.requestedBy && r.requestedBy.nickname || '') + '</span>' +
+          '<span class="small muted">' + esc(r.requestedTimeBkk || (r.requestedAt ? hhmm(r.requestedAt) : '')) + '</span></div>' + mrMatch(r) +
+          (r.sumA != null ? '<p class="small">' + sumsLine({ sumA: r.sumA, sumB: r.sumB, delta: r.delta }) + '</p>' : '') +
+          (r.note ? '<p class="small mr-info">“' + esc(r.note) + '”</p>' : '') +
+          (r.warnings.length ? '<p class="note wait">' + r.warnings.map(function (w) { return esc(api.userTerms(w.message)); }).join('<br>') + '</p>' : '') +
+          (r.canApprove === false && r.blockers.length ? '<p class="note err" role="alert">' + r.blockers.map(function (w) { return esc(api.userTerms(w.message)); }).join('<br>') + '</p>' : '');
+        if (ap && ap.mode === 'approve') {
+          var pos = ap.pos || String(n + 1);
+          h += '<div class="mr-decide"><label class="field"><span>ตำแหน่งในคิว</span><select data-model="mra.pos" data-fk="mrp"' + (busy ? ' disabled' : '') + '>' +
+            Array.from({ length: n + 1 }, function (_, i) { var v = String(i + 1); return opt(v, v === String(n + 1) ? 'ท้ายคิว (' + v + ')' : 'คิวที่ ' + v, pos === v); }).join('') + '</select></label>' +
+            '<div class="btn-row">' + btn('ยกเลิก', 'mra-cancel', { cls: 'ghost', disabled: busy }) + btn(icon(ICON.check) + '<span>อนุมัติเข้าคิว</span>', 'mra-ok', { html: true, cls: 'primary', key: key, data: { id: r.requestId } }) + '</div></div>';
+        } else if (ap && ap.mode === 'reject') {
+          h += '<div class="mr-decide"><label class="field"><span>เหตุผล</span><input type="text" maxlength="' + MR_NOTE_MAX + '" data-model="mra.reason" data-fk="mrr" value="' + esc(ap.reason || '') + '"' + (busy ? ' disabled' : '') + '></label>' +
+            '<div class="btn-row">' + btn('ยกเลิก', 'mra-cancel', { cls: 'ghost', disabled: busy }) + btn('ยืนยันไม่อนุมัติ', 'mrr-ok', { cls: 'danger', key: key, data: { id: r.requestId } }) + '</div></div>';
+        } else {
+          h += '<div class="btn-row mr-acts">' + btn('ไม่อนุมัติ', 'mra-open', { cls: 'ghost', disabled: busy, data: { id: r.requestId, m: 'reject' } }) +
+            btn(icon(ICON.check) + '<span>อนุมัติ</span>', 'mra-open', { html: true, cls: 'primary', disabled: busy || r.canApprove === false, data: { id: r.requestId, m: 'approve' }, title: r.canApprove === false ? 'อนุมัติไม่ได้' : '' }) + '</div>';
+        }
+        return h + '</li>';
+      }).join('') + '</ul></section>';
+  }
+  /** (147 ข้อ 3) จุดแดงจำนวนคำขอรออนุมัติ — ผู้จัดของรอบเท่านั้น จากข้อมูลหน้าที่โหลดล่าสุด (Program / จัดคู่) */
+  function mrDot(r) {
+    var n = ui.role === 'organizer' && (r === 'program' || r === 'matching') ? ui.mrCount || 0 : 0;
+    return n ? '<span class="nav-dot" aria-label="คำขอจัดคู่รออนุมัติ ' + n + '">' + (n > 9 ? '9+' : n) + '</span>' : '';
   }
   function pageProgram() {
     var d = ui.page.program;
@@ -1082,19 +1269,20 @@
         // QA-46: เริ่มเกมทันที (ไม่มีขั้นเรียก) → บอกสนามที่กำลังเล่น
         (!called && d.myCourt && d.myCourt.status === 'playing' ? '<p class="big-line">กำลังเล่น สนาม ' + d.myCourt.courtId + (d.myCourt.gameSeq != null ? ' • เกมส์ ' + d.myCourt.gameSeq : '') + '</p>' : '') +
         '<p class="big-line">' + (nums.length ? myGamesText(d.queue, nums) : me.status === 'playing' ? (d.myCourt && d.myCourt.status === 'playing' ? 'ยังไม่มีชื่อในเกมถัดไป' : 'กำลังเล่นอยู่') : 'ยังไม่มีชื่อในคิวล่วงหน้า') + '</p>' +
-        (nums.length ? shuttleQueue(d.queue) + '<p class="small muted sb-hint">ลำดับอาจขยับเมื่อผู้จัดเรียกเกมหรือย้ายคิว</p>' : '') +
+        (nums.length ? shuttleQueue(d.queue) : '') +
         (can('rest.self') ? restControl(me) : '') +
         (joinable && me.status === 'registered' ? '<p class="small muted">ลงชื่อแล้ว • รอผู้จัดกด "มาแล้ว" ที่สนามจึงเข้าคิว</p><div class="btn-row">' + btn('ยกเลิกลงชื่อ', 'unjoin', { cls: 'sm ghost', key: 'join' }) + '</div>' : '') +
         (joinable && me.status === 'left' ? '<div class="btn-row">' + btn('ลงชื่อรอบนี้อีกครั้ง', 'join', { cls: 'sm', key: 'join' }) + '</div>' : '') + '</section>';
     } else if (ui.view.actor && ui.role !== 'organizer') {
       // R3-AB (ผู้ใช้สั่ง): สมาชิกทุกคนดูโปรแกรมได้ — ไม่ได้ลงชื่อรอบนี้ (myStatus:null) = ดูอย่างเดียว ไม่มีการ์ดคิวของฉัน/ปุ่มพัก
       h += '<p class="note view-only">คุณยังไม่ได้ลงชื่อรอบนี้ • ดูสนามและคิวได้อย่างเดียว</p>' +
-        (joinable ? '<div class="btn-row join-row">' + btn('ลงชื่อรอบนี้', 'join', { cls: 'primary', key: 'join' }) + '</div><p class="small muted">ลงชื่อแล้วรอผู้จัดกด "มาแล้ว" ที่สนามจึงเข้าคิว</p>' : '');
+        (joinable ? '<div class="btn-row join-row">' + btn('ลงชื่อรอบนี้', 'join', { cls: 'primary', key: 'join' }) + '</div>' : '');
     } else if (joinable && ui.role === 'organizer') {
       // (112) ผู้จัดที่ไม่อยู่ในรายชื่อรอบ ลงชื่อเล่นเองได้ (ยกเลิกได้จากการ์ดคิวของฉัน)
       h += '<div class="btn-row join-row">' + btn('ลงชื่อรอบนี้ (ลงเล่นเอง)', 'join', { cls: 'sm', key: 'join' }) + '</div>';
     }
-    h += '<section aria-labelledby="ct-t">' + cardHead('ct-t', ROUTES.program.icon, 'สนาม', '<span class="small muted">แตะชื่อเพื่อดูชื่อเต็ม</span>', 'h2', 'sec-head') + '<div class="courts">' +
+    h += matchRequestCard(d); // R4-C
+    h += '<section aria-labelledby="ct-t">' + cardHead('ct-t', ROUTES.program.icon, 'สนาม', '', 'h2', 'sec-head') + '<div class="courts">' +
       d.courts.map(function (c) { return courtCard(c); }).join('') + '</div></section>';
     var list = d.courts.filter(function (c) { return c.status === 'called'; }).map(function (c) { return queueRow({ teamA: c.teamA, teamB: c.teamB, isMine: me && has(c, me.memberId), needsReplacement: c.needsReplacement }, c.courtId); })
       // QA-45: ใช้เกมถัดไปจากเซิร์ฟเวอร์ (ตัวเดียวกับที่ผู้จัดเห็น รวมกฎเว้นรอบ); เซิร์ฟเวอร์รุ่นเก่าไม่ส่ง → คำนวณสำรองในจอ
@@ -1115,7 +1303,7 @@
       if (f === 'playing' && !(p.status === 'playing' || p.status === 'called')) return false;
       return !q || (p.nickname + ' ' + p.memberId).toLowerCase().indexOf(q) !== -1;
     });
-    return '<section class="card" aria-labelledby="mc-t">' + cardHead('mc-t', 'users', 'ดูแลสมาชิก') + '<p class="small muted">กดพักให้ทีละคน • คนที่พักจะเลือกเข้าทีมไม่ได้</p>' +
+    return '<section class="card" aria-labelledby="mc-t">' + cardHead('mc-t', 'users', 'ดูแลสมาชิก') +
       '<div class="filters">' + [['all', 'ทั้งหมด'], ['ready', 'พร้อมเล่น'], ['resting', 'กำลังพัก'], ['playing', 'อยู่ในสนาม']].map(function (x) {
         return '<button type="button" class="chip" data-act="set" data-k="prog.filter" data-v="' + x[0] + '" aria-pressed="' + (f === x[0]) + '">' + x[1] + ' <span class="cnt">' + counts[x[0]] + '</span></button>';
       }).join('') + '</div>' +
@@ -1144,18 +1332,24 @@
       btn('วันถัดไป ›', 'hist-date', { cls: 'sm', data: { d: d.nextDate || '' }, disabled: !d.date || !d.nextDate, aria: 'วันที่มีเกมถัดไป' }) + '</div>' +
       '<div class="chips-scroll" role="group" aria-label="วันที่มีเกม">' + dates.slice().reverse().map(function (x) {
         return '<button type="button" class="chip" data-act="hist-date" data-d="' + x.date + '" aria-pressed="' + (d.date === x.date) + '">' + esc(dayShort.format(keyToDate(x.date))) + ' <span class="cnt">' + x.games + '</span></button>';
-      }).join('') + '</div><p class="small muted">แสดงตามวันที่เกมจบ (เวลาไทย) • มือที่แสดงคือมือ ณ เวลาที่เล่นเกมนั้น</p></div>';
+      }).join('') + '</div></div>';
     h += picker;
     if (!d.games.length) return h + stateFrame('empty', d.date ? 'ไม่มีเกมที่จบในวันนี้' : 'ยังไม่มีเกมที่จบ');
-    var lastDay = null;
+    var lastDay = null, perDay = {};
+    dates.forEach(function (x) { perDay[x.date] = x.games; });
     h += '<ol class="hlist hgrid">' + d.games.map(function (g) {
       var day = g.dateBkk || bkkKey(g.endedAt), sep = '';
-      if (!d.date && day !== lastDay) { sep = '<li class="hday">' + esc(thaiDay(day)) + '</li>'; lastDay = day; }
+      if (!d.date && day !== lastDay) {
+        sep = '<li class="hday"><span>' + esc(thaiDay(day)) + '</span>' + (perDay[day] ? '<span class="hday-n">' + perDay[day] + ' เกม</span>' : '') + '</li>'; lastDay = day;
+      }
       var cls = g.result === 'DRAW' ? 'draw' : 'win-' + g.result;
       // R3-W: กล่องกะทัดรัด — เหลือเลขเกม + ผล (ตัดเวลาและสนาม) ให้มือถือเห็นหลายคู่ต่อจอ
+      // R4-D (141): ป้าย "ชนะ" ย้ายจากป้ายลอยคร่อมขอบกล่องทีม (ทับหัวการ์ด/ชื่อ) มาอยู่ในแถวหัวการ์ด ตรงคอลัมน์ฝั่งที่ชนะ
       var mine = meId() && g.teamA.concat(g.teamB).some(function (p) { return p && p.memberId === meId(); });
-      return sep + '<li class="hgame ' + cls + (mine ? ' mine' : '') + '"><div class="hg-head">' + (gameNo(g) ? '<span class="hg-no">' + gameNo(g) + '</span>' : '') +
-        (g.result === 'DRAW' ? '<span class="hg-draw">เสมอ</span>' : '') + '</div>' + matchup(g.teamA, g.teamB, { result: g.result, me: meId() }) + '</li>';
+      var winTag = '<span class="hg-win">ชนะ</span>';
+      return sep + '<li class="hgame ' + cls + (mine ? ' mine' : '') + '"><div class="hg-head"><span class="hg-a">' + (g.result === 'A' ? winTag : '') + '</span>' +
+        '<span class="hg-mid">' + (gameNo(g) ? '<span class="hg-no">' + gameNo(g) + '</span>' : '') + (g.result === 'DRAW' ? '<span class="hg-draw">เสมอ</span>' : '') + '</span>' +
+        '<span class="hg-b">' + (g.result === 'B' ? winTag : '') + '</span></div>' + evTagHtml(g) + matchup(g.teamA, g.teamB, { result: g.result, me: meId() }) + '</li>';
     }).join('') + '</ol>';
     return h;
   }
@@ -1173,6 +1367,7 @@
   var SOURCE_LABEL = { auto: 'ระบบจัด', semi: 'ล็อกบางคน', manual: 'จัดเอง' };
   function gameTags(g) {
     var t = [];
+    if (g.event) t.push(evTagHtml(g)); // R4: เกมประลองยุทธ (ทีมล็อก ห้าม Auto/Semi สลับ — เซิร์ฟเวอร์ปฏิเสธ EVENT_LINEUP_LOCKED)
     if (g.source && SOURCE_LABEL[g.source]) t.push(badge(SOURCE_LABEL[g.source], 'b-muted'));
     if (g.format === 'conditional') t.push(badge('มีเงื่อนไข', 'b-muted'));
     if (g.minLevel) t.push(badge(g.minLevel + ' ขึ้นไป', 'b-muted'));
@@ -1184,7 +1379,7 @@
     if (!d) return stateFrame('empty');
     var P = mvPlayers();
     // R3-2: กล่องจัดโปรแกรมอยู่เหนือคิวล่วงหน้า
-    var left = activeSection(d, P) + planSection(d, P) + queueSection(d, P);
+    var left = matchRequestsSection(d) + activeSection(d, P) + planSection(d, P) + queueSection(d, P); // R4-C: คำขอรออนุมัติอยู่บนสุด
     var right = arrivedSection(d, P) + playersSection(d, P) + conditionsSection(d, P);
     return '<div class="org-layout"><div class="main-col">' + left + '</div><aside class="side">' + right + '</aside></div>';
   }
@@ -1201,10 +1396,11 @@
         var nB = g.teamB.map(function (id) { return mLabel(id, P).replace(/ \(.*\)$/, ''); }).join(' - ');
         acts = '<div class="result-btns" role="group" aria-label="บันทึกผลสนาม ' + g.courtId + '">' +
           btn('ชนะ ' + esc(nA) + ' <small>2:0</small>', 'result', { html: true, key: k, data: { g: g.gameId, r: 'A' } }) +
-          btn('เสมอ <small>1:1</small>', 'result', { html: true, key: k, data: { g: g.gameId, r: 'DRAW' } }) +
+          // R4 (X12): เกม Knockout/เกมตัดสินของประลองยุทธไม่มีผลเสมอ (เซิร์ฟเวอร์ปฏิเสธ DRAW_NOT_ALLOWED ซ้ำ)
+          (g.event && g.event.noDraw ? '' : btn('เสมอ <small>1:1</small>', 'result', { html: true, key: k, data: { g: g.gameId, r: 'DRAW' } })) +
           btn('ชนะ ' + esc(nB) + ' <small>0:2</small>', 'result', { html: true, key: k, data: { g: g.gameId, r: 'B' } }) + '</div>';
       }
-      return '<div class="mgame"><div class="row between"><b>สนาม ' + g.courtId + (gameNo(g) ? ' <small class="gno">' + gameNo(g) + '</small>' : '') + '</b>' + (g.status === 'playing' ? badge('กำลังเล่น ' + hhmm(g.startedAt), 'b-play') : badge('เรียกแล้ว ' + hhmm(g.calledAt), 'b-reserved')) + '</div>' +
+      return '<div class="mgame">' + evTagHtml(g) + '<div class="row between"><b>สนาม ' + g.courtId + (gameNo(g) ? ' <small class="gno">' + gameNo(g) + '</small>' : '') + '</b>' + (g.status === 'playing' ? badge('กำลังเล่น ' + hhmm(g.startedAt), 'b-play') : badge('เรียกแล้ว ' + hhmm(g.calledAt), 'b-reserved')) + '</div>' +
         teamsMini(g.teamA, g.teamB, P) + sumsLine(g.sums) + (g.needsReplacement ? fillControl(g, d, P) : '') + acts + '</div>';
     }).join('') + '</section>';
   }
@@ -1316,11 +1512,9 @@
       '<label>รูปแบบคู่<select data-model="mt.pairType">' + PAIR_TYPES.map(function (x) { return opt(x[0], x[1], m.pairType === x[0]); }).join('') + '</select></label>' +
       '<label>เงื่อนไข<select data-model="mt.format">' + opt('', 'ไม่กำหนด (= ไม่มีเงื่อนไข)', !m.format) + opt('normal', 'ไม่มีเงื่อนไข', m.format === 'normal') + opt('conditional', 'มีเงื่อนไข', m.format === 'conditional') + '</select></label>' +
       (chosen === 0 ? '<label>จำนวนเกม<select data-model="mt.count"' + (room ? '' : ' disabled') + '>' + Array.from({ length: Math.max(room, 1) }, function (_, i) { return opt(i + 1, (i + 1) + ' เกม', +m.count === i + 1); }).join('') + '</select></label>' : '') +
-      '</div><h3 class="small pick-title">เลือกผู้เล่น <span class="muted">(ไม่เลือก = ระบบจัดทั้งเกม • เลือก 1–3 คน = ล็อกคนที่เลือกแล้วเติมที่เหลือ • เลือกครบ 4 = จัดเองแล้วกด "บันทึกคิว")</span></h3>' +
+      '</div><h3 class="small pick-title">เลือกผู้เล่น</h3>' +
       slotGrid(d, P, m.slots, 'mt.slots', boxOpts()) + eligNotes(eligibleList(d, Object.assign({ lockedIds: m.slots.filter(Boolean) }, boxOpts())));
-    if (m.pairType) h += '<p class="small muted">' + esc(api.PAIR_LABEL[m.pairType]) + ' ใช้เพศที่สมาชิกระบุเอง • ไม่ระบุเพศ = ไม่ผ่าน (ไม่เดาจากชื่อ)</p>';
-    if (m.format !== 'conditional') h += '<p class="small muted">ไม่มีเงื่อนไข: ใช้ลำดับรอ ระดับขั้นต่ำ รูปแบบคู่ และข้อห้ามของผู้จัด • ไม่ใช้เงื่อนไขส่วนตัว</p>';
-    if (chosen === 4) h += manualResult(d, P);
+            if (chosen === 4) h += manualResult(d, P);
     // R3-F: ปุ่ม "เติมคิวให้ครบ 10" → "บันทึกคิว" (บันทึกผู้เล่นที่ผู้จัดเลือกเองครบ 4 คนเป็นเกมในคิว); เลือกจำนวนเกมของ Auto ได้ที่ช่อง "จำนวนเกม" เหมือนเดิม
     var c = m.check, canSave = chosen === 4 && c && c.complete && c.ok && room > 0;
     h += '<div class="btn-row plan-actions">' +
@@ -1329,7 +1523,7 @@
       btn(icon(ICON.save) + '<span>บันทึกคิว</span>', 'save-manual', { html: true, cls: chosen === 4 ? 'primary' : '', key: 'save-plan', disabled: !canSave,
         title: 'เลือกผู้เล่นครบ 4 คนและตรวจผ่าน แล้วบันทึกเป็นเกมในคิว' }) +
       (chosen ? btn('ล้างช่อง', 'clear-slots', { cls: 'ghost' }) : '') + '</div>';
-    if (chosen < 4) h += '<p class="small muted hint">"บันทึกคิว" ใช้เมื่อเลือกผู้เล่นเองครบ 4 คน • ร่างจาก Auto Matching บันทึกด้วยปุ่มในกล่องร่างด้านล่าง</p>';
+    if (chosen < 4) h += '';
     if (!room) h += '<p class="note">คิวเต็ม 10 เกมแล้ว เรียกหรือลบเกมในคิวก่อน</p>';
     if (chosen < 4) h += planResult(d, P);
     return h + '</section>';
@@ -1342,7 +1536,7 @@
     if (r.games.length) {
       var de = ui.mt.dedit;
       h += '<div class="drafts" aria-labelledby="dr-t"><div class="drafts-head"><h3 id="dr-t">ร่างโปรแกรม ' + r.games.length + ' เกม</h3>' + badge('ยังไม่บันทึก', 'b-proposed') + '</div>' +
-        '<p class="small muted">แก้ผู้เล่นในร่างได้ก่อนบันทึก • ระบบตรวจกฎซ้ำด้วย checkManual และเซิร์ฟเวอร์ตรวจอีกครั้งตอนบันทึก</p>' + r.games.map(function (g, i) {
+        '' + r.games.map(function (g, i) {
         var editing = de && de.idx === i;
         var head = '<div class="row between draft-head"><b>คิว ' + g.queuePosition + '</b><span class="row tight">' + (g.edited ? badge('ผู้จัดแก้แล้ว', 'b-ok') : '') +
           (g.restGapWaived ? badge('คนพร้อมไม่พอสำหรับเว้นรอบ', 'b-warn') : '') +
@@ -1374,7 +1568,7 @@
       return '<li><span>' + (c.slot ? '<b>ช่อง ' + c.slot + '</b> ' : '') + esc(c.message || PAIR_REASON[c.code] || c.code) + '</span>' +
         (can2 ? btn('ปลดข้อนี้เฉพาะเกมนี้', 'waive', { cls: 'sm', key: 'waive', data: { key: key, m: c.memberId, c: c.condition }, disabled: ui.mt.waivedThisRound })
           : '<span class="small muted">' + (c.condition === 'ban' ? 'ข้อห้ามของผู้จัด ปลดไม่ได้' : c.condition === 'pairType' || /^PAIR_TYPE/.test(c.code || '') ? 'รูปแบบคู่ ปลดไม่ได้' : '') + '</span>') + '</li>';
-    }).join('') + '</ul>' + (ui.mt.waivedThisRound ? '<p class="small">ปลดได้ครั้งละ 1 ข้อ • กด "คำนวณใหม่" ก่อนปลดข้อถัดไป</p>' : '');
+    }).join('') + '</ul>' + (ui.mt.waivedThisRound ? '' : '');
   }
   function waiverList(d, P) {
     var w = d.waivers.filter(function (x) { return !x.gameId; });
@@ -1419,7 +1613,7 @@
   function editBox(q, d, P) {
     var e = ui.mt.edit, o = { minLevel: q.minLevel || null, pairType: q.pairType || null, exceptGameId: q.gameId };
     var changed = e.slots.some(function (x, i) { return x !== e.orig[i]; });
-    return '<div class="editbox"><h4>แก้ไขผู้เล่น คิว ' + q.position + '</h4><p class="small muted">เปลี่ยนทีละช่อง • ตัวเลือกกรองตามขั้นต่ำ/รูปแบบคู่ของเกมนี้ • เซิร์ฟเวอร์ตรวจซ้ำตอนบันทึก</p>' +
+    return '<div class="editbox"><h4>แก้ไขผู้เล่น คิว ' + q.position + '</h4>' +
       slotGrid(d, P, e.slots, 'mt.edit.slots', o) + checkView(e.check, P, q.gameId) +
       '<div class="btn-row">' + btn('บันทึกการแก้', 'edit-save', { cls: 'primary sm', key: 'q:' + q.gameId, disabled: !changed || e.slots.some(function (x) { return !x; }) }) +
       btn('ยกเลิก', 'edit-open', { cls: 'ghost sm', data: { g: q.gameId } }) + '</div></div>';
@@ -1431,7 +1625,7 @@
     var reg = d.players.filter(function (p) { return p.status === 'registered'; });
     var ready = d.players.filter(function (p) { return p.status === 'ready'; }).length;
     var codes = levelCodes();
-    return '<section class="card" aria-labelledby="ar-t">' + cardHead('ar-t', 'arrived', 'มาแล้ว') + '<p class="small muted">พร้อมเล่น ' + ready + ' คน • ผู้จัดเป็นคนกด "มาแล้ว" เมื่อเห็นตัวจริง</p>' +
+    return '<section class="card" aria-labelledby="ar-t">' + cardHead('ar-t', 'arrived', 'มาแล้ว') + '<p class="small muted">พร้อมเล่น ' + ready + ' คน</p>' +
       (reg.length ? '<ul class="plist">' + reg.map(function (p) {
         var gp = guestPending(p.memberId), pick = ui.arrLv[p.memberId] || '';
         var sel = gp ? '<label class="ar-lv"><span class="sr-only">ระดับมือของแขก ' + esc(plainName(p.memberId)) + '</span><select data-model="arrLv.' + esc(p.memberId) + '" aria-describedby="arh-' + esc(p.memberId) + '">' +
@@ -1449,7 +1643,7 @@
       .sort(function (a, b) { return plainName(a.memberId).localeCompare(plainName(b.memberId), 'th'); });
     if (!rest.length) return '';
     var pick = ui.arrPick && !inS[ui.arrPick] ? ui.arrPick : '', gp = pick && guestPending(pick), codes = levelCodes();
-    return '<div class="arr-pick" role="group" aria-labelledby="ap-t"><p class="small" id="ap-t"><b>มาแล้วแต่ยังไม่ได้ลงชื่อ</b> • เลือกชื่อแล้วกด "มาแล้ว" (ลงชื่อให้ด้วย)</p><div class="ap-row">' +
+    return '<div class="arr-pick" role="group" aria-labelledby="ap-t"><p class="small" id="ap-t"><b>มาแล้วแต่ยังไม่ได้ลงชื่อ</b></p><div class="ap-row">' +
       '<label class="ap-sel"><span class="sr-only">เลือกสมาชิกที่มาถึงแต่ยังไม่ลงชื่อ</span><select data-model="arrPick">' + opt('', 'เลือกชื่อ (' + rest.length + ' คน)', !pick) +
       rest.map(function (m) { return opt(m.memberId, plainName(m.memberId) + (isGuest(m) ? ' • แขก' : '') + (m.level ? ' • ' + m.level : m.levelStatus === 'pending' ? ' • ระดับรอยืนยัน' : ''), pick === m.memberId); }).join('') + '</select></label>' +
       (gp ? '<label class="ap-lv"><span class="sr-only">ระดับมือของแขก</span><select data-model="arrPickLv">' + opt('', 'เลือกระดับ', !ui.arrPickLv) + codes.map(function (x) { return opt(x, x, ui.arrPickLv === x); }).join('') + '</select></label>' : '') +
@@ -1464,7 +1658,7 @@
       .sort(function (a, b) { return String(a.nickname).localeCompare(String(b.nickname), 'th'); });
     var lvSel = function (model, cur) { return '<select data-model="' + model + '">' + opt('', 'เลือกระดับ', !cur) + codes.map(function (x) { return opt(x, x, cur === x); }).join('') + '</select>'; };
     var h = '<div class="guest-box" role="group" aria-labelledby="gb-t"><h3 id="gb-t">เพิ่มแขก</h3>' +
-      '<p class="small muted">แขกคิดเงินเหมือนสมาชิก • ผู้จัดกำหนดระดับมือ • เพิ่มแล้ว = มาแล้ว พร้อมจัดลงเกมทันที</p>' +
+      ''+
       (lineGuests.length ? seg('guest.mode', [['new', 'แขกหน้างาน'], ['line', 'แขกที่สมัคร LINE แล้ว ' + lineGuests.length]], g.mode) : '');
     if (g.mode === 'line' && lineGuests.length) {
       var pm = lineGuests.filter(function (m) { return m.memberId === g.pick; })[0], need = !!pm && pm.levelStatus === 'pending';
@@ -1500,7 +1694,7 @@
   }
   function conditionsSection(d, P) {
     var withC = d.players.filter(function (p) { return p.conditions.length; });
-    var h = '<section class="card" aria-labelledby="cd-t">' + cardHead('cd-t', 'shield', 'เงื่อนไขการเล่นของสมาชิก') + '<p class="small muted">ข้อมูลส่วนตัว เห็นเฉพาะผู้จัดในหน้านี้ • ใช้เมื่อเลือก "มีเงื่อนไข"</p>' +
+    var h = '<section class="card" aria-labelledby="cd-t">' + cardHead('cd-t', 'shield', 'เงื่อนไขการเล่นของสมาชิก') + ''+
       '<ul class="clist">' + withC.map(function (p) {
         return '<li><div>' + lv(p.level) + ' ' + nm(p.memberId) + '<div class="small">' + esc(p.conditions.map(function (c) {
           if (c === 'like') return 'ชอบตีกับ ' + p.prefs.likeIds.map(plainName).join(', ');
@@ -1531,7 +1725,7 @@
       return '<label class="radio"><input type="checkbox" data-pref="' + k + '"' + (f[k] ? ' checked' : '') + '><span>' + esc(label) + (hint ? '<br><small class="muted">' + esc(hint) + '</small>' : '') + '</span></label>';
     }
     return '<div class="prefs" aria-label="เงื่อนไขการเล่นของ ' + esc(f.nickname) + '"><h3>เงื่อนไขการเล่น • ' + esc(f.nickname) + '</h3>' +
-      '<p class="small muted">เป็นข้อมูลส่วนตัว เห็นได้เฉพาะเจ้าของและผู้จัด • เงื่อนไขใช้เมื่อผู้จัดเลือก "มีเงื่อนไข" • เพศใช้กับรูปแบบคู่ (หญิงคู่ / ชายคู่ / คู่ผสม)</p>' +
+      '' +
       '<fieldset><legend>เพศ (สำหรับรูปแบบคู่)</legend><div class="row">' + [['M', 'ชาย'], ['F', 'หญิง'], ['', 'ไม่ระบุ']].map(function (x) {
         return '<label class="radio"><input type="radio" name="mixedType" data-pref="mixedType" value="' + x[0] + '"' + (f.mixedType === x[0] ? ' checked' : '') + '><span>' + x[1] + '</span></label>';
       }).join('') + '</div></fieldset>' +
@@ -1583,7 +1777,7 @@
           return '<tr class="' + (r.memberId === me ? 'me' : '') + (md ? ' top' + md : '') + '"><td class="rk">' + rkc + '</td><td class="nmcell">' + (md ? '<span class="rk-medal md-in m' + md + '" aria-hidden="true">' + icon(MEDAL, 'ico') + '<b>' + md + '</b></span>' : '') + nm(r.memberId) + ' <span class="lvin">' + lvc + '</span></td><td class="lvcol">' + lvc + '</td><td>' + r.played + '</td><td>' + r.win + '</td><td>' + r.draw + '</td><td>' + r.loss + '</td><td><b>' + r.points + '</b></td></tr>';
         }).join('') + '</tbody></table></div>' : stateFrame('empty', 'ไม่มีผู้เล่นในระดับนี้')) +
       '<div class="row between pager">' + btn('‹ ก่อนหน้า', 'tpage', { cls: 'sm', data: { p: pg.page - 1 }, disabled: pg.page <= 1 }) + '<span class="small">หน้า ' + pg.page + ' / ' + pg.pages + '</span>' + btn('ถัดไป ›', 'tpage', { cls: 'sm', data: { p: pg.page + 1 }, disabled: pg.page >= pg.pages }) + '</div>' +
-      '<p class="small muted">คะแนน: ชนะ 2 • เสมอ 1 • แพ้ 0 • # คือลำดับตามการเรียงปัจจุบัน — ' + esc(d.notes.tieBreak) + '</p></section>';
+      '</section>';
     // R3-R: คู่ที่ชนะมากที่สุด (≤10) ตามตัวกรองของตาราง (ทุกวัน/วันนี้)
     h += rankBox('top-pairs', 'คู่ที่ชนะมากที่สุด', t.scope === 'today' ? 'วันนี้' : 'ทุกวัน', d.topPairs || [], function (x) {
       return [(x.nicknames || []).join(' + '), 'ชนะ ' + x.wins + ' / เล่นด้วยกัน ' + x.games + ' • อัตราชนะ ' + x.winRate + '%'];
@@ -1608,13 +1802,13 @@
     m.games.forEach(function (g) { g.teamA.concat(g.teamB).forEach(function (p) { if (p) P[p.memberId] = p; }); });
     function ids(t) { return t.map(function (p) { return p && p.memberId; }); }
     var h = '<div class="kpis"><div class="kpi"><b>' + l.played + '</b><span>เกม</span></div><div class="kpi"><b>' + l.win + ' / ' + l.draw + ' / ' + l.loss + '</b><span>ชนะ / เสมอ / แพ้</span></div>' +
-      '<div class="kpi"><b>' + l.points + '</b><span>คะแนน</span></div><div class="kpi"><b>' + (l.winRatePct == null ? '—' : l.winRatePct + '%') + '</b><span>อัตราชนะ ' + badge('สูตรยังไม่ยืนยัน', 'b-unconfirmed') + '</span></div></div>';
+      '<div class="kpi"><b>' + l.points + '</b><span>คะแนน</span></div><div class="kpi"><b>' + (l.winRatePct == null ? '—' : l.winRatePct + '%') + '</b><span>อัตราชนะ</span></div></div>';
     if (l.played) h += '<div class="wdl" aria-hidden="true">' + [['w', l.win], ['d', l.draw], ['l', l.loss]].filter(function (x) { return x[1]; }).map(function (x) { return '<span class="' + x[0] + '" style="flex:' + x[1] + '">' + x[1] + '</span>'; }).join('') + '</div>';
     // R3-Q: คู่แข่งที่ฉันชนะ/แพ้บ่อย — นับทุกรอบเสมอ (ไม่ตามตัวกรอง) ของตนเองเท่านั้น
     var rv = m.rivals || { beatMost: [], lostMost: [] };
     h += '<div class="grid2 rivals">' +
-      rankBox('rv-beat', 'ฉันชนะบ่อยที่สุด', 'ทุกรอบ', rv.beatMost, function (x) { return [x.nickname || 'สมาชิก', 'ชนะ ' + x.wins + ' / เจอกัน ' + x.games + ' เกม']; }, 'ยังไม่มีคู่แข่งที่คุณชนะ • ลงสนามแล้วมาดูกัน!', 'win') +
-      rankBox('rv-lost', 'ชนะฉันบ่อยที่สุด', 'ทุกรอบ', rv.lostMost, function (x) { return [x.nickname || 'สมาชิก', 'แพ้ ' + x.losses + ' / เจอกัน ' + x.games + ' เกม']; }, 'ยังไม่มีใครชนะคุณ • รักษาฟอร์มไว้!', 'loss') + '</div>';
+      rankBox('rv-beat', 'ฉันชนะบ่อยที่สุด', 'ทุกรอบ', rv.beatMost, function (x) { return [x.nickname || 'สมาชิก', 'ชนะ ' + x.wins + ' / เจอกัน ' + x.games + ' เกม']; }, 'ยังไม่มีคู่แข่งที่คุณชนะ', 'win') +
+      rankBox('rv-lost', 'ฉันแพ้บ่อยที่สุด', 'ทุกรอบ', rv.lostMost, function (x) { return [x.nickname || 'สมาชิก', 'แพ้ ' + x.losses + ' / เจอกัน ' + x.games + ' เกม']; }, 'ยังไม่มีใครชนะคุณ', 'loss') + '</div>';
     // H2H
     var cand = {}; m.games.forEach(function (g) { ids(g.teamA).concat(ids(g.teamB)).forEach(function (id) { if (id && id !== m.memberId) cand[id] = 1; }); });
     h += '<section class="card">' + cardHead('', 'swap', 'เจอกัน (H2H)') + '<label class="small">เลือกผู้เล่น<select data-model="tb.other">' + opt('', 'เลือกผู้เล่นที่เคยเล่นด้วย', !ui.tb.other) +
@@ -1641,10 +1835,6 @@
         return '<tr><td>' + esc(dayShort.format(new Date(g.endedAt))) + '<br><small>' + (gameNo(g) ? gameNo(g) + ' • ' : '') + gameWhen(g, true) + ' • สนาม ' + g.courtId + '</small></td><td>' + esc(r.mate) + '<br><small class="muted">พบ ' + esc(opp.map(function (id) { return (P[id] || {}).nickname || id; }).join(', ')) + '</small></td>' +
           '<td>' + esc(g.setScore) + '<br><small>' + ({ win: 'ชนะ', draw: 'เสมอ', loss: 'แพ้' }[g.outcome]) + '</small></td><td><b>' + r.points + '</b></td></tr>';
       }).join('') + '</tbody></table></div>' : stateFrame('empty', 'ยังไม่มีเกมที่จบ')) + '</section>';
-    // แก้เงื่อนไขการเล่นของตนเอง
-    var mineForm = ui.prefsForm && ui.prefsForm.memberId === m.memberId && ui.prefsLoadedFor === m.memberId;
-    h += '<section class="card">' + cardHead('', 'sliders', 'เงื่อนไขการเล่นของฉัน', mineForm ? '' : btn('แก้ไขเงื่อนไขการเล่น', 'my-prefs', { cls: 'sm', key: 'my-prefs', busyText: 'กำลังโหลด…' })) +
-      (mineForm ? prefsEditor(ui.prefsForm) : '<p class="small muted">เห็นเฉพาะคุณและผู้จัด • ใช้เมื่อผู้จัดเลือก "ใส่เงื่อนไข"</p>') + '</section>';
     return h;
   }
 
@@ -1807,7 +1997,7 @@
       }).join('') + '</div>' +
       '<div class="btn-row">' + btn(m ? 'รับ' + PAY_METHOD_TH[m] + ' ' + baht(due) : 'เลือกวิธีรับเงินก่อน', 'pay-manual', { cls: 'sm primary', key: k, disabled: !m,
         data: { b: b.billId, v: b.billVersion, a: due, m: b.memberId }, aria: m ? 'บันทึกรับ' + PAY_METHOD_TH[m] + ' ' + baht(due) + ' จาก ' + name : '' }) + '</div>' +
-      '<p class="small muted">เงินโอน: ตรวจยอดเข้าในแอปธนาคารก่อนกด • สมาชิกยังส่งสลิปในแอปเองได้ตามเดิม</p></div>';
+      '</div>';
   }
   function sessionLabel(b) { return b.sessionId === sid() ? 'รอบนี้' : 'รอบ ' + b.sessionId.replace(/^S/, ''); }
   // ---------------- R3-T: เช็คบิลรายคน (สมาชิกเช็คของตนเอง / คนเก็บเงินเลือกรายคน) ----------------
@@ -1849,7 +2039,7 @@
     if (f.canFreeze) {
       head = extras ? '<b>ตีต่อหลังเช็คบิล</b> • ออกค่าลูกเกมใหม่' + (self ? 'ของคุณ' : '') + 'เป็นรายการเพิ่มเติม บิลเดิมไม่เปลี่ยน'
         : self ? '<b>เล่นเสร็จแล้ว?</b> กด "เช็คบิล" เพื่อสรุปยอดของคุณ แล้วจ่ายได้ทันที' : '<b>พร้อมเช็คบิล</b> • สรุปยอด' + esc(who) + ' แล้วสมาชิกจ่ายได้ทันที';
-      note = extras ? '' : '<p class="small muted fz-note">' + (self ? 'ถ้าตีต่อหลังเช็คบิล ค่าลูกเกมใหม่จะเป็นรายการเพิ่มเติม' : 'ไม่กระทบบิลของคนอื่น • ตีต่อภายหลัง = รายการเพิ่มเติม') + '</p>';
+      note = '';
       return '<div class="fzbox ok" data-fz="' + esc(memberId) + '"><p class="fz-h">' + head + '</p>' + note + '<div class="btn-row">' + b + '</div></div>';
     }
     var rs = freezeReasons(f, self);
@@ -1908,7 +2098,7 @@
     var pr = c.prices || {}, f = ui.cash.price, frozen = pricesLocked(c);
     if (!f) f = ui.cash.price = { fee: pr.courtFeeSatang != null ? String(pr.courtFeeSatang / 100) : '', sh: pr.shuttlePriceSatang != null ? String(pr.shuttlePriceSatang / 100) : '', err: '' };
     return '<section class="card" aria-labelledby="pr-t"><div class="card-head"><span class="ch-ico" aria-hidden="true">' + icon('M12 3v18M16.5 7.5c0-1.7-2-3-4.5-3s-4.5 1.3-4.5 3 2 2.6 4.5 3 4.5 1.3 4.5 3-2 3-4.5 3-4.5-1.3-4.5-3') + '</span><h2 id="pr-t">ราคา</h2></div>' +
-      '<p class="small muted">ใช้กับทุกเกมในรอบนี้ และเป็นค่าตั้งของรอบถัดไป • แก้ได้จนกว่าจะเช็คบิลคนแรก' + (pr.fromClub ? ' • ค่าปัจจุบันคัดลอกจากค่าตั้งของก๊วน' : '') + '</p>' +
+      ''+
       (frozen ? '<p class="note">' + lockedText(c) + ' แก้ราคาไม่ได้</p>' : '') +
       '<div class="formgrid"><label>ค่าสนามต่อคน (บาท)<input type="number" min="0" step="0.01" inputmode="decimal" data-model="cash.price.fee" value="' + esc(f.fee) + '"></label>' +
       '<label>ราคาลูกละ (บาท)<input type="number" min="0" step="0.01" inputmode="decimal" data-model="cash.price.sh" value="' + esc(f.sh) + '"></label></div>' +
@@ -1940,7 +2130,7 @@
       (removed.length ? '<details class="dkremoved"><summary class="small">รายการที่ลบแล้ว (' + removed.length + ')</summary><ul class="dklist">' + removed.map(function (it) {
         return '<li class="dkrow off"><span class="dk-name">' + esc(it.item) + '</span><span class="dk-amt">' + baht(it.unitPriceSatang) + '</span><div class="dk-acts">' +
           btn(icon(ICON.undo) + '<span>กู้คืน</span>', 'dk-restore', { html: true, cls: 'sm', key: 'dk-add', data: { n: it.item, p: it.unitPriceSatang }, disabled: frozen }) + '</div></li>';
-      }).join('') + '</ul><p class="small muted">บรรทัดน้ำที่ลงไว้แล้วยังคิดเงินตามเดิม • บิลที่เช็คแล้วไม่เปลี่ยน</p></details>' : '') + '</section>';
+      }).join('') + '</ul></details>' : '') + '</section>';
   }
   function shuttleIcons(n) {
     if (n == null) return '<span class="sh-icons none" aria-hidden="true"></span>';
@@ -2102,7 +2292,7 @@
   function signedBaht(s) { return s > 0 ? '+' + baht(s) : s < 0 ? '−' + baht(-s) : baht(0); }
   function adjPanel(g, a) {
     var pv = a.pv && a.pv.shuttlesAfter === a.n ? a.pv : null, body = '';
-    if (a.n === a.base) body = '<p class="small muted">เลือกจำนวนลูกที่ถูกต้องด้วย + / − ระบบจะคำนวณยอดใหม่ให้ทุกคนในเกมนี้</p>';
+    if (a.n === a.base) body = '';
     else if (!pv && a.loading) body = '<p class="small muted" role="status">กำลังคำนวณยอด…</p>';
     else if (pv) {
       body = (pv.reason ? '<p class="adj-reason">' + esc(pv.reason) + '</p>' : '') +
@@ -2122,7 +2312,7 @@
         (pv.warnings && pv.warnings.length ? '<p class="note">' + pv.warnings.slice(0, 3).map(function (w) { return esc(labelMembers(api.userTerms(w.message))); }).join('<br>') + '</p>' : '') +
         // QA-33 (หัวหน้าทีมตัดสิน): ส่วนต่างหลังปัด 0 บาททุกคน → บอกชัดว่าบันทึกเฉพาะจำนวนลูก ปุ่มยืนยันยังกดได้
         (allSame(pv) ? '<p class="note adj-same" role="status"><b>ยอดของทุกคนไม่เปลี่ยน — บันทึกเฉพาะจำนวนลูก</b></p>'
-          : '<p class="small muted">บิลเดิมไม่ถูกแก้ ระบบเพิ่มเป็นรายการปรับปรุงต่อท้ายบิล • ' + (pv.totalDeltaSatang < 0 ? 'ยอดลดรวม ' + baht(-pv.totalDeltaSatang) : pv.totalDeltaSatang > 0 ? 'ยอดเพิ่มรวม ' + baht(pv.totalDeltaSatang) : 'ยอดรวมไม่เปลี่ยน') + '</p>');
+          : '<p class="small muted">' + (pv.totalDeltaSatang < 0 ? 'ยอดลดรวม ' + baht(-pv.totalDeltaSatang) : pv.totalDeltaSatang > 0 ? 'ยอดเพิ่มรวม ' + baht(pv.totalDeltaSatang) : 'ยอดรวมไม่เปลี่ยน') + '</p>');
     }
     var ready = !!pv && pv.changed && !a.loading;
     return '<div class="adjbox" role="region" aria-label="ตัวอย่างปรับปรุงบิล สนาม ' + g.courtId + ' ' + hhmm(g.startedAt) + '" aria-live="polite">' +
@@ -2142,7 +2332,7 @@
     var r = c.refundsDue || [];
     if (!r.length) return '';
     return '<section class="card refund-card" aria-labelledby="rf-t"><div class="card-head"><span class="ch-ico" aria-hidden="true">' + icon(ICON.undo) + '</span><h2 id="rf-t">ต้องคืนเงิน ' + r.length + ' คน</h2></div>' +
-      '<p class="small muted">ยอดลดลงหลังปรับปรุงบิล แต่สมาชิกจ่ายไปแล้ว • โอนคืนในแอปธนาคารก่อน แล้วกด "คืนแล้ว"</p><ul class="pend-list">' +
+      '<ul class="pend-list">' +
       r.map(function (x) {
         var name = x.nickname || plainName(x.memberId);
         return '<li><span><b>' + esc(name) + '</b> • ต้องคืน <b>' + baht(x.refundDueSatang) + '</b></span>' +
@@ -2227,7 +2417,7 @@
       (rows ? '<ul class="drlist">' + rows + '</ul>' : '<p class="muted">ยังไม่มีการซื้อเครื่องดื่มในรอบนี้</p>') +
       (f.drListErr ? '<p class="note err" role="alert">' + esc(f.drListErr) + '</p>' : '') +
       (voided.length ? '<details class="dkremoved drvoided"><summary class="small">รายการที่ลบแล้ว (' + voided.length + ')</summary><ul class="drlist">' + vrows + '</ul>' +
-        '<p class="small muted">ไม่คิดเงินในบิล • เก็บไว้เป็นประวัติ</p></details>' : '') + '</section>';
+        '</details>' : '') + '</section>';
   }
   /** R3-L: แถวแก้รายการที่ซื้อแล้ว — เปลี่ยนเครื่องดื่ม/จำนวน (ผู้ซื้อเปลี่ยนไม่ได้: ลบแล้วลงใหม่) ราคาตามรายการของรอบ (เซิร์ฟเวอร์คิด) */
   function drinkEditRow(x, ed, items) {
@@ -2236,7 +2426,7 @@
     // รายการเดิมถูกลบจากรายการเครื่องดื่มแล้ว → คงไว้ได้ (แก้แค่จำนวน)
     if (!cur && ed.item === ed.orig) opts = opt(ed.orig, x.item + ' (รายการถูกลบแล้ว)', true) + opts;
     return '<li id="drow-' + esc(x.drinkId) + '" class="drow editing"><div class="drow-main"><b class="drow-who">' + esc(plainName(x.memberId)) + '</b>' +
-      '<span class="small muted">ผู้ซื้อเปลี่ยนไม่ได้ ถ้าลงผิดคนให้ลบแล้วลงใหม่</span></div>' +
+      '</div>' +
       '<div class="dredit"><label>เครื่องดื่ม<select data-model="cash.drEdit.item" data-fk="dre-i">' + opts + '</select></label>' +
       '<div class="drqty"><span class="tb-lbl" id="dre-l">จำนวน</span><div class="qty-step" role="group" aria-labelledby="dre-l">' +
         btn(icon(ICON.minus), 'dre-step', { html: true, cls: 'rbtn minus', key: k, data: { d: -1 }, disabled: !(qn > 1), aria: 'ลดจำนวน 1' }) +
@@ -2283,7 +2473,7 @@
       .map(function (k) { return '<div class="kpi' + (k[2] ? ' ' + k[2] : '') + '"><b>' + baht(k[1]) + '</b><span>' + k[0] + '</span>' + (k[3] ? '<small class="kpi-note">' + k[3] + '</small>' : '') + '</div>'; }).join('') + '</div>';
     var people = billPeople(d, plan);
     var slips = people.filter(function (p) { return p.key === 'slip'; });
-    if (s.pendingCashier) h += '<div class="note slip-quick"><p>สลิปรอคุณตรวจ ' + s.pendingCashier + ' รายการ • แตะชื่อเพื่อเปิดบิล</p>' + (slips.length ? '<div class="btn-row">' + slips.map(function (p) {
+    if (s.pendingCashier) h += '<div class="note slip-quick"><p>สลิปรอคุณตรวจ ' + s.pendingCashier + ' รายการ</p>' + (slips.length ? '<div class="btn-row">' + slips.map(function (p) {
       return btn(plainName(p.memberId), 'bill-pick', { cls: 'sm', data: { m: p.memberId }, pressed: ui.cash.billMember === p.memberId, aria: 'เปิดบิลของ ' + plainName(p.memberId) + ' (สลิปรอตรวจ)' });
     }).join('') + '</div>' : '') + '</div>';
     h += refundPanel(c);
@@ -2317,7 +2507,7 @@
       btn('คนถัดไป ›', 'bill-nav', { cls: 'sm ghost', data: { d: 1 }, disabled: !nv.next, aria: 'บิลของคนถัดไป' + navAria }) +
       '</div>' + (nv.msg ? '<p class="small muted bp-nav-msg" role="status">' + esc(nv.msg) + '</p>' : '') : '';
     var sel = people.filter(function (p) { return p.memberId === f.billMember; })[0];
-    if (!f.billMember) return { picker: picker, bills: '<p class="muted bp-empty">เลือกชื่อสมาชิกเพื่อดูบิลและกดเช็คบิลรายคน • มีบิล ' + people.length + ' คน</p>', nav: '' };
+    if (!f.billMember) return { picker: picker, bills: '<p class="muted bp-empty">มีบิล ' + people.length + ' คน</p>', nav: '' };
     if (!sel) return { picker: picker, bills: '<p class="note">ยังไม่มีบิลของ ' + esc(plainName(f.billMember)) + '</p>', nav: navHtml };
     var bills = sel.bills.slice().sort(function (a, b) { return (a.sessionId === sid() ? 0 : 1) - (b.sessionId === sid() ? 0 : 1); }).map(function (b) {
       var x = '', p = b.payment;
@@ -2326,7 +2516,7 @@
         x = '<div class="paybox"><label class="small">เลขอ้างอิงธุรกรรม (ไม่บังคับ)<input type="text" maxlength="40" data-model="cash.ref.' + p.paymentId + '" value="' + esc((ui.cash.ref || {})[p.paymentId] || '') + '"></label>' +
           '<label class="small">เหตุผล (ต้องมีเมื่อไม่ผ่าน)<input type="text" maxlength="80" data-model="cash.why.' + p.paymentId + '" value="' + esc((ui.cash.why || {})[p.paymentId] || '') + '"></label>' +
           '<div class="btn-row">' + btn('ยืนยันรับเงิน', 'pay-ok', { cls: 'sm primary', key: k, data: { p: p.paymentId, v: p.version } }) + btn('ไม่ผ่าน', 'pay-no', { cls: 'sm danger', key: k, data: { p: p.paymentId, v: p.version } }) + '</div>' +
-          '<p class="small muted">ตรวจยอดเข้าจริงในแอปธนาคารก่อนกดยืนยัน</p>' + slipLine(p, plainName(b.memberId)) + '</div>';
+          slipLine(p, plainName(b.memberId)) + '</div>';
       } else if (b.status === 'frozen' && outstanding(b) > 0 && (!p || p.status === 'rejected' || p.status === 'paid')) {
         x = manualPayBox(b) + cashierSlipBox(b);
       } else if (p && p.status === 'paid') {
@@ -2346,9 +2536,9 @@
   /** แถว "ดูสลิป" ใต้รายการชำระ (สลิปรอตรวจ / จ่ายแล้ว) — ว่างเมื่อไม่มีรูป */
   function slipLine(pay, title) { var x = slipViewBtn(pay, title); return x ? '<div class="btn-row slipview-row">' + x + '</div>' : ''; }
   function cashierSlipBox(b) {
-    return '<div class="paybox cslip"><p class="small"><b>แนบสลิปแทนสมาชิก</b> • ใช้เมื่อคุณถ่ายรูปสลิปโอนเงินของสมาชิกไว้ ยอดค้าง ' + baht(outstanding(b)) + '</p>' +
+    return '<div class="paybox cslip"><p class="small"><b>แนบสลิปแทนสมาชิก</b> • ยอดค้าง ' + baht(outstanding(b)) + '</p>' +
       slipPicker(b, false) +
-      '<p class="small muted">แนบแล้วสลิปจะอยู่ใน "สลิปรอตรวจ" • ตรวจยอดเข้าจริงก่อนกดยืนยันรับเงิน</p></div>';
+      '</div>';
   }
   /**
    * R3-X: เลือก/ถ่ายรูปสลิป → ตัวอย่างในเครื่อง → ปุ่มส่ง (ย่อรูป + อัปโหลด + submitSlip) — ใช้ทั้งสมาชิก (self) และคนเก็บเงินแนบแทน
@@ -2477,7 +2667,7 @@
     return '<section class="card" aria-labelledby="cs-t">' + cardHead('cs-t', ROUTES.expenses.icon, 'คนเก็บเงินของรอบ') + now +
       '<div class="bp-grid"><label>เลือกคนเก็บเงิน<select data-model="cashierPick">' + opt('', 'เลือกสมาชิก', !f) +
         mems.map(function (m) { return opt(m.memberId, plainName(m.memberId), f === m.memberId); }).join('') + '</select></label></div>' +
-      '<p class="small muted">1 คน 1 บทบาท • รอบถัดไปใช้คนนี้ต่ออัตโนมัติจนกว่าจะตั้งใหม่ • ผู้จัด/แอดมินเป็นคนเก็บเงินไม่ได้</p>' +
+      ''+
       '<div class="btn-row">' + btn(icon(ICON.check) + '<span>ตั้งเป็นคนเก็บเงิน</span>', 'set-cashier', { html: true, cls: 'primary', key: 'set-cashier', disabled: !f || same,
         title: !f ? 'เลือกสมาชิกก่อน' : same ? 'เป็นคนเก็บเงินของรอบนี้อยู่แล้ว' : '' }) + '</div></section>';
   }
@@ -2577,7 +2767,7 @@
     var base = f === 'special' ? withRole : f === 'guest' ? guests : f === 'pending' ? pending : list;
     var shown = q ? base.filter(function (m) { return normNick(plainName(m.memberId)).indexOf(q) !== -1; }) : base;
     var err = ui.page.rolesErr, h = '<section class="card role-admin m-list" aria-labelledby="ml-t">' + cardHead('ml-t', 'shield', 'สมาชิกทั้งหมด ' + list.length + ' คน') +
-      '<p class="small muted">กด "แก้ไข" ท้ายชื่อเพื่อเปลี่ยนบทบาท ประเภท (แขก/สมาชิก) หรือยืนยันระดับมือ • 1 คน 1 บทบาทพิเศษ • ผู้ถือบทบาทยังลงเล่นได้</p>' +
+      ''+
       '<p class="note">คนที่ได้รับหรือถูกถอนบทบาท ต้องปิดแอปแล้วเปิดใหม่ จึงจะเห็นเมนูตามบทบาทใหม่</p>';
     if (!ctx.full) {
       h += '<p class="note wait" role="status">' + (err && err.code && err.code !== 'UNKNOWN_VIEW' ? esc(api.describeError(err)) + ' • ' : 'เซิร์ฟเวอร์รุ่นนี้ยังไม่ส่งรายการบทบาทปัจจุบัน • ') +
@@ -2662,8 +2852,7 @@
         (c.disabled || busy ? ' disabled' : '') + (c.why ? ' aria-describedby="' + idw + '"' : '') + '><span class="me-txt"><b>' + esc(c.label) + (st.cur === c.v ? ' <small class="muted">(ตอนนี้)</small>' : '') + '</b>' +
         '<small class="muted">' + esc(c.sub) + '</small>' + (c.why ? '<small class="me-why" id="' + idw + '">ทำไม่ได้: ' + esc(c.why) + '</small>' : '') + '</span></label>';
     }).join('') + '</div>';
-    if (m.cashierInherited && target !== 'cashier') h += '<p class="small muted">คนเก็บเงินที่ใช้ต่อจากรอบก่อน — ถ้าจะเปลี่ยน ให้ตั้งคนใหม่ที่การ์ด "คนเก็บเงินของรอบ"</p>';
-    if (newAdmin) h += '<p class="note warn" role="note">คำเตือน: ' + esc(name) + ' จะได้สิทธิ์แอดมินเต็ม — มอบและถอนบทบาทของทุกคน (รวมของคุณ) ยืนยันระดับมือ และแก้ผลเกม • มอบให้เฉพาะคนที่ไว้ใจเท่านั้น</p>';
+        if (newAdmin) h += '<p class="note warn" role="note">คำเตือน: ' + esc(name) + ' จะได้สิทธิ์แอดมินเต็ม — มอบและถอนบทบาทของทุกคน (รวมของคุณ) ยืนยันระดับมือ และแก้ผลเกม • มอบให้เฉพาะคนที่ไว้ใจเท่านั้น</p>';
     if (selfDrop) h += '<p class="note warn" role="note">คำเตือน: คุณกำลังถอนแอดมินของตัวเอง • จะเสียสิทธิ์แอดมินทันทีและตั้งกลับเองไม่ได้ • ยังลงเล่นได้เหมือนสมาชิก</p>';
     h += '</fieldset>';
     // ประเภท
@@ -2671,11 +2860,11 @@
     h += '<fieldset class="me-sec"><legend>ประเภท</legend><div class="me-opts two">' + [['member', 'สมาชิกก๊วน'], ['guest', 'แขก (คนนอก)']].map(function (x) {
       return '<label class="me-opt' + (t === x[0] ? ' on' : '') + '"><input type="radio" name="me-type" data-model="medit.type" data-fk="me-t-' + x[0] + '" value="' + x[0] + '"' + (t === x[0] ? ' checked' : '') + (busy ? ' disabled' : '') +
         '><span class="me-txt"><b>' + x[1] + '</b></span></label>';
-    }).join('') + '</div><small class="muted">แขกคิดเงินและเห็นข้อมูลเหมือนสมาชิก</small></fieldset>';
+    }).join('') + '</div></fieldset>';
     // ระดับมือ
     var levels = (L.LEVELS || []).map(function (x) { return x.code || x; }), p = ctx.pend[m.memberId];
     if (p) {
-      h += '<fieldset class="me-sec"><legend>ยืนยันระดับมือ</legend><p class="small muted">แจ้งระดับ ' + esc(p.declaredLevel || '—') + (p.phone ? ' • โทร ' + esc(p.phone) : '') + ' • ยังไม่ถูกจัดลงเกมจนกว่าจะยืนยัน</p>' +
+      h += '<fieldset class="me-sec"><legend>ยืนยันระดับมือ</legend><p class="small muted">แจ้งระดับ ' + esc(p.declaredLevel || '—') + (p.phone ? ' • โทร ' + esc(p.phone) : '') + '</p>' +
         '<label class="field"><span>ระดับที่ยืนยัน</span><select data-model="medit.lv" data-fk="me-lv"' + (busy ? ' disabled' : '') + '>' + opt('', 'ยังไม่ยืนยันตอนนี้', !e.lv) + levels.map(function (x) { return opt(x, x, e.lv === x); }).join('') + '</select></label></fieldset>';
     } else h += '<p class="small muted me-lvline">ระดับมือ: ' + esc(lv.pending ? 'รอยืนยัน (โหลดข้อมูลการแจ้งระดับไม่ได้)' : lv.level || '—') + '</p>';
     // ขั้นตอน + ผลกลางทาง
@@ -2740,19 +2929,206 @@
   }
   function pageMembers() {
     var d = ui.page.members; if (!d) return stateFrame('empty');
-    var lv = (L.LEVELS || []).map(function (x) { return x.code || x; });
+    var back = '<a class="back-link" href="#/settings">' + icon('M15 5l-7 7 7 7', 'ico') + '<span>ตั้งค่า</span></a>';
     // R3-AH: แอดมิน = รายชื่อเดียว (บทบาท + ประเภท + ยืนยันระดับในหน้าต่าง "แก้ไข") + การ์ดคนเก็บเงินของรอบ; ผู้จัด = ยืนยันระดับมืออย่างเดียว (ไม่เห็นปุ่มบทบาท)
-    if (isAdmin()) return memberListCard() + cashierAdminCard();
-    var top = '';
-    if (!d.members.length) return top +'<section class="card">' + cardHead('', ROUTES.members.icon, 'ยืนยันระดับมือ') + stateFrame('empty', 'ไม่มีสมาชิกรอยืนยันระดับมือ') + '</section>';
-    return top + '<section class="card">' + cardHead('', ROUTES.members.icon, 'ยืนยันระดับมือ ' + d.members.length + ' คน') + '<p class="small muted">สมาชิกใหม่ยังไม่ถูกจัดลงเกมจนกว่าจะยืนยัน • เบอร์แสดงเฉพาะเมื่อเซิร์ฟเวอร์ให้สิทธิ์</p><ul class="plist">' +
-      d.members.map(function (m) {
-        var pick = ui.lvPick[m.memberId] || m.declaredLevel;
-        return '<li class="prow"><div class="who"><b>' + esc(m.nickname) + '</b> <small class="muted">#' + esc(m.memberId) + '</small><div class="meta">แจ้งระดับ ' + esc(m.declaredLevel || '—') +
-          ' • สมัคร ' + esc(dayShort.format(new Date(m.createdAt))) + (m.phone ? ' • โทร ' + esc(m.phone) : '') + '</div></div><div class="acts">' +
-          '<label><span class="sr-only">ระดับที่ยืนยันของ ' + esc(m.nickname) + '</span><select data-model="lvPick.' + m.memberId + '">' + lv.map(function (x) { return opt(x, x, pick === x); }).join('') + '</select></label>' +
-          btn('ยืนยัน', 'lv-ok', { cls: 'sm primary', key: 'lv:' + m.memberId, data: { id: m.memberId, v: m.version } }) + '</div></li>';
-      }).join('') + '</ul></section>';
+    // R4-B (137): ?view=levels = รายการรอยืนยันระดับมือ (ชื่อ + ระดับที่สมัคร + ยืนยัน / แก้ไข) — ผู้จัดเห็นหน้านี้เสมอ
+    if (isAdmin() && ui.mview !== 'levels') return back + memberListCard() + cashierAdminCard();
+    return back + levelQueueCard(d) + confirmedLevelsCard(d);
+  }
+  /** ตัวอักษรแรกของชื่อเล่นสำหรับวงกลมรูปโปรไฟล์ (ข้ามสระหน้า เ แ โ ใ ไ) */
+  function initialOf(name) { var s = String(name || '').trim().replace(/^[เแโใไ]+/, ''); return s ? Array.from(s)[0] : '?'; }
+  /**
+   * R4-B (137): รายการรอยืนยันระดับมือ — แถวละ ชื่อเล่น + ป้ายระดับที่สมัคร + "ยืนยัน" (ใช้ระดับที่แสดงทันที) / "แก้ไข" (เลือกระดับอื่นแล้วยืนยัน)
+   * ใช้ confirmLevel เดิม (expectedVersion = รุ่นของแถวสมาชิก) • กดซ้ำ = act() ไม่ส่งซ้ำ • สำเร็จ = แถวเลื่อนออก + toast แล้วโหลดรายการใหม่
+   * ไม่แสดงรหัสภายใน (M0xx) — ชื่อซ้ำแยกด้วยวันที่สมัคร
+   */
+  function levelQueueCard(d) {
+    var list = d.members || [], left = list.filter(function (m) { return !ui.lvGone[m.memberId]; }).length;
+    var h = '<section class="card lvq" aria-labelledby="lvq-t">' + cardHead('lvq-t', ROUTES.members.icon, 'รอยืนยันระดับมือ', '<span class="lvq-count' + (left ? '' : ' zero') + '" aria-label="' + left + ' คน">' + left + '</span>') +
+      '';
+    if (!list.length) return h + '<div class="lvq-done" role="status"><span class="lvq-done-ico" aria-hidden="true">' + icon(ICON.check, 'ico') + '</span><b>ยืนยันครบทุกคนแล้ว</b></div></section>';
+    var levels = [].concat.apply([], LV_GROUPS.map(function (g) { return g[1]; })).filter(function (c) { return L.LEVELS.indexOf(c) !== -1; });
+    return h + '<ul class="lvq-list" role="list">' + list.map(function (m) {
+      var id = m.memberId, busy = !!ui.pending['lv:' + id], gone = !!ui.lvGone[id], ed = ui.lvEdit && ui.lvEdit.id === id ? ui.lvEdit : null, dec = m.declaredLevel || '';
+      var r = '<li class="lvq-row' + (gone ? ' out' : '') + (ed ? ' editing' : '') + '" id="lq-' + esc(id) + '"' + (gone ? ' aria-hidden="true"' : '') + '>' +
+        '<div class="lvq-main"><span class="lvq-av" aria-hidden="true">' + esc(initialOf(m.nickname)) + '</span><div class="lvq-who"><b>' + esc(m.nickname) + '</b>' +
+        '<span class="small muted">สมัคร ' + esc(dayShort.format(new Date(m.createdAt))) + (m.phone ? ' • โทร ' + esc(m.phone) : '') + '</span></div>' +
+        '<span class="lvq-dec"><span class="small muted">แจ้งระดับ</span>' + lv(dec) + '</span></div>';
+      if (!ed) {
+        r += '<div class="lvq-acts">' + btn(icon(ICON.edit) + '<span>แก้ไข</span>', 'lv-edit', { html: true, cls: 'ghost', key: 'lv-edit:' + id, disabled: busy || gone, data: { id: id }, aria: 'แก้ไขระดับของ ' + m.nickname }) +
+          btn(icon(ICON.check) + '<span>ยืนยัน ' + esc(dec || '') + '</span>', 'lv-quick', { html: true, cls: 'primary', key: 'lv:' + id, disabled: !dec || gone, data: { id: id }, aria: 'ยืนยันระดับ ' + dec + ' ให้ ' + m.nickname,
+            title: dec ? '' : 'ไม่มีระดับที่แจ้ง กด "แก้ไข" เพื่อเลือก' }) + '</div>';
+      } else {
+        r += '<div class="lvq-pick" role="group" aria-label="เลือกระดับมือของ ' + esc(m.nickname) + '">' + levels.map(function (c) {
+          return '<button type="button" class="lvq-chip" data-act="lv-chip" data-id="' + esc(id) + '" data-v="' + esc(c) + '" data-fk="lvc-' + esc(c) + '" aria-pressed="' + (ed.pick === c) + '"' + (busy ? ' disabled' : '') + '>' + lv(c) +
+            (c === dec ? '<small>ที่แจ้ง</small>' : '') + '</button>';
+        }).join('') + '</div><div class="lvq-acts">' + btn('ยกเลิก', 'lv-edit-cancel', { cls: 'ghost', disabled: busy }) +
+          btn(icon(ICON.check) + '<span>ยืนยันระดับ ' + esc(ed.pick || '') + '</span>', 'lv-edit-ok', { html: true, cls: 'primary', key: 'lv:' + id, disabled: !ed.pick, data: { id: id } }) + '</div>';
+      }
+      return r + '</li>';
+    }).join('') + '</ul></section>';
+  }
+  /**
+   * R4-D (146): สมาชิกที่ยืนยันระดับแล้ว — ผู้จัด/แอดมินแก้ระดับได้ทุกเมื่อ (confirmLevel เดิม: ระดับเดิม = ไม่เปลี่ยน, ระดับใหม่ = อัปเดต)
+   * ข้อมูล pendingLevels{includeConfirmed:true}.confirmed (ไม่มีเบอร์) • เซิร์ฟเวอร์รุ่นที่ยังไม่ส่งช่องนี้ = ไม่แสดงส่วนนี้
+   */
+  function confirmedLevelsCard(d) {
+    // ขอรายชื่อเมื่อกด "แสดงรายชื่อ" (1 คำขอเพิ่ม) — เปิดหน้ายืนยันระดับยังใช้ผล boot/prefetch เดิม 0 คำขอเพิ่ม (QA15P-1/3)
+    if (!Array.isArray(d.confirmed)) {
+      if (!Array.isArray(d.members)) return '';
+      return '<section class="card lvconf" aria-labelledby="lvc-t">' + cardHead('lvc-t', 'users', 'ยืนยันแล้ว', btn(ui.lvShowConfirmed === 'loading' ? 'กำลังโหลด…' : ui.lvShowConfirmed ? 'ลองอีกครั้ง' : 'แสดงรายชื่อ', 'lvc-show', { cls: 'sm', disabled: ui.lvShowConfirmed === 'loading' })) +
+        (ui.lvShowConfirmed === true ? '<p class="note err" role="alert">โหลดรายชื่อที่ยืนยันแล้วไม่ได้</p>' : '') + '</section>';
+    }
+    var q = ui.lvQ.trim().toLowerCase(), all = d.confirmed;
+    var list = all.filter(function (m) { return !q || String(m.nickname || '').toLowerCase().indexOf(q) !== -1; });
+    var levels = [].concat.apply([], LV_GROUPS.map(function (g) { return g[1]; })).filter(function (c) { return L.LEVELS.indexOf(c) !== -1; });
+    var h = '<section class="card lvconf" aria-labelledby="lvc-t">' + cardHead('lvc-t', 'users', 'ยืนยันแล้ว', '<span class="lvq-count zero" aria-label="' + all.length + ' คน">' + all.length + '</span>') +
+      '<label class="sr-only" for="lvc-q">ค้นหาชื่อ</label><input id="lvc-q" type="search" placeholder="ค้นหาชื่อ" data-model="lvq" data-fk="lvcq" value="' + esc(ui.lvQ) + '">';
+    if (!list.length) return h + '<p class="muted">' + (all.length ? 'ไม่พบชื่อนี้' : 'ยังไม่มีสมาชิกที่ยืนยันระดับ') + '</p></section>';
+    return h + '<ul class="lvq-list" role="list">' + list.map(function (m) {
+      var id = m.memberId, busy = !!ui.pending['lvc:' + id], cur = m.verifiedLevel || '', ed = ui.lvEdit && ui.lvEdit.id === id && ui.lvEdit.confirmed ? ui.lvEdit : null;
+      var r = '<li class="lvc-row' + (ed ? ' editing' : '') + '" id="lc-' + esc(id) + '"><div class="lvq-main"><span class="lvq-av" aria-hidden="true">' + esc(initialOf(m.nickname)) + '</span>' +
+        '<div class="lvq-who"><b>' + esc(m.nickname) + '</b>' + (m.memberType === 'guest' ? '<span>' + GUEST_TAG + '</span>' : '') + '</div><span class="lvq-dec">' + (cur ? lv(cur) : badge('ไม่มีระดับ', 'b-muted')) + '</span></div>';
+      if (!ed) {
+        r += '<div class="lvq-acts">' + btn(icon(ICON.edit) + '<span>แก้ไขระดับ</span>', 'lvc-edit', { html: true, cls: 'ghost', key: 'lvc-edit:' + id, disabled: busy, data: { id: id }, aria: 'แก้ไขระดับของ ' + m.nickname }) + '</div>';
+      } else {
+        r += '<div class="lvq-pick" role="group" aria-label="เลือกระดับมือของ ' + esc(m.nickname) + '">' + levels.map(function (c) {
+          return '<button type="button" class="lvq-chip" data-act="lv-chip" data-id="' + esc(id) + '" data-v="' + esc(c) + '" data-fk="lvcc-' + esc(c) + '" aria-pressed="' + (ed.pick === c) + '"' + (busy ? ' disabled' : '') + '>' + lv(c) +
+            (c === cur ? '<small>ปัจจุบัน</small>' : '') + '</button>';
+        }).join('') + '</div><div class="lvq-acts">' + btn('ยกเลิก', 'lvc-cancel', { cls: 'ghost', disabled: busy }) +
+          btn(icon(ICON.check) + '<span>ยืนยันระดับ ' + esc(ed.pick || '') + '</span>', 'lvc-ok', { html: true, cls: 'primary', key: 'lvc:' + id, disabled: !ed.pick || ed.pick === cur, data: { id: id } }) + '</div>';
+      }
+      return r + '</li>';
+    }).join('') + '</ul></section>';
+  }
+  /** R4-C: คำขอไม่ได้รออนุมัติแล้ว/หมดอายุ/ไม่พบ → แสดงข้อความแล้วโหลดรายการล่าสุด */
+  function mrReloadOnClosed(res) {
+    if (res && /^(REQUEST_NOT_PENDING|REQUEST_EXPIRED|REQUEST_NOT_FOUND|STALE_QUEUE|QUEUE_FULL)$/.test(res.code)) { if (ui.mra) ui.mra = null; setTimeout(function () { load({ silent: true }); }, 0); }
+    return false;
+  }
+  /** ยืนยันระดับของแถวหนึ่ง (ปุ่ม "ยืนยัน" หรือหลังเลือกใน "แก้ไข") */
+  function confirmLevelRow(id, level) {
+    var m = ((ui.page.members && ui.page.members.members) || []).filter(function (x) { return x.memberId === id; })[0];
+    if (!m || !level || ui.lvGone[id]) return;
+    act('lv:' + id, function (a, rid) { return api.confirmLevel(a, { memberId: id, level: level, expectedVersion: m.version, commandId: rid }); },
+      'ยืนยันระดับ ' + level + ' ให้ ' + m.nickname, function () {
+        ui.lvGone[id] = true; if (ui.lvEdit && ui.lvEdit.id === id) ui.lvEdit = null;
+        render(); // แถวเลื่อนออก (แอนิเมชัน) ระหว่างโหลดรายการใหม่
+        var nx = document.querySelector('.lvq-row:not(.out) [data-act="lv-quick"]'); if (nx) nx.focus({ preventScroll: true });
+      }, function (res) {
+        // ถูกยืนยัน/แก้จากอีกเครื่อง = STALE_VERSION (confirmLevel จริงไม่มีรหัส "ยืนยันแล้ว" — act โหลดให้เอง); ไม่พบแล้ว → โหลดรายการล่าสุด
+        if (res && res.code === 'MEMBER_NOT_FOUND') setTimeout(function () { load({ silent: true }); }, 0);
+        return false;
+      });
+  }
+
+  // ======================================================================
+  // R4-B (136): หน้าตั้งค่า — แก้ชื่อเล่น/เบอร์ของตนเอง + ทางเข้าเครื่องมือผู้จัด/แอดมิน
+  // ======================================================================
+  /** ฟอร์มเริ่มจาก myProfile; ข้อมูลเปลี่ยนจากเซิร์ฟเวอร์ (รุ่นใหม่) และยังไม่ได้แก้ในฟอร์ม → ตามค่าล่าสุด */
+  function syncProf(d) {
+    var f = ui.prof, base = { nickname: d.nickname || '', phone: d.phone || '', version: d.version, contactVersion: d.contactVersion };
+    var dirty = f && f.memberId === d.memberId && (f.nickname !== f.base.nickname || f.phone !== f.base.phone);
+    if (!f || f.memberId !== d.memberId || (!dirty && (f.base.version !== d.version || f.base.contactVersion !== d.contactVersion || f.base.nickname !== base.nickname || f.base.phone !== base.phone))) {
+      ui.prof = { memberId: d.memberId, nickname: base.nickname, phone: base.phone, base: base, errors: {}, dup: null, stale: f && f.stale };
+    } else f.base = base; // แก้อยู่ = คงค่าที่พิมพ์ แต่ใช้รุ่นล่าสุดตอนส่ง
+    return ui.prof;
+  }
+  function profDirty(f) { return !!f && (f.nickname.trim() !== f.base.nickname || f.phone.replace(/[-\s]/g, '') !== f.base.phone); }
+  function pageSettings() {
+    var d = ui.page.profile;
+    if (!d || !d.memberId) return stateFrame('empty', 'ยังโหลดข้อมูลของคุณไม่ได้ ลองเปิดหน้านี้ใหม่');
+    var f = syncProf(d), e = f.errors || {}, guest = d.memberType === 'guest';
+    var lvlTxt = d.levelStatus === 'confirmed' && d.verifiedLevel ? lv(d.verifiedLevel) : badge('รอยืนยันระดับ', 'b-warn');
+    function err(k) { return e[k] ? '<span class="field-err" role="alert">' + esc(e[k]) + '</span>' : ''; }
+    var h = '<section class="card set-hero"><span class="sh-av" aria-hidden="true">' + esc(initialOf(d.nickname)) + '</span><div class="sh-who"><h2>' + esc(d.nickname) + '</h2>' +
+      '<div class="sh-tags">' + lvlTxt + badge(guest ? 'แขก' : ROLE_LABEL[ui.role] || 'สมาชิก', guest ? 'b-guest' : 'b-ok') + '</div></div></section>';
+    // ข้อมูลของฉัน
+    h += '<section class="card set-prof" aria-labelledby="sp-t">' + cardHead('sp-t', 'user', 'ข้อมูลของฉัน');
+    if (guest) {
+      h += '<p class="note">แขกแก้ข้อมูลเองไม่ได้ ติดต่อแอดมิน</p><dl class="kv"><dt>ชื่อเล่น</dt><dd>' + esc(d.nickname) + '</dd><dt>เบอร์</dt><dd>' + esc(d.phone || '—') + '</dd></dl></section>';
+    } else {
+      var dirty = profDirty(f), busy = !!ui.pending['prof'];
+      if (f.stale) h += '<p class="note wait" role="status">' + esc(f.stale) + '</p>';
+      h += '<label class="field"><span>ชื่อเล่น</span><input type="text" maxlength="30" autocomplete="nickname" data-model="prof.nickname" data-fk="prof-nick" value="' + esc(f.nickname) + '"' +
+          (f.dup ? ' aria-describedby="prof-dup" aria-invalid="true"' : '') + (busy ? ' disabled' : '') + '>' +
+          err('nickname') + '</label>' +
+        // ชื่อซ้ำ = เตือน (ไม่ห้าม) แบบเดียวกับตอนสมัคร — แก้ชื่อแล้วกดบันทึกใหม่ หรือ "ใช้ชื่อนี้ต่อ"
+        (f.dup ? '<div class="dup-warn" id="prof-dup" role="alert"><p>' + esc(f.dup.message) + '</p><div class="btn-row">' +
+          btn('ใช้ชื่อนี้ต่อ', 'prof-dup-ok', { cls: 'sm', key: 'prof', aria: 'ใช้ชื่อเล่น ' + f.nickname.trim() + ' ต่อ แม้ซ้ำกับสมาชิกคนอื่น' }) +
+          '<span class="small muted">หรือแก้ชื่อในช่องด้านบนแล้วกด "บันทึก"</span></div></div>' : '') +
+        '<label class="field"><span>เบอร์มือถือ</span><input type="tel" inputmode="numeric" maxlength="12" autocomplete="tel" placeholder="06 / 08 / 09 ตามด้วย 8 หลัก" data-model="prof.phone" data-fk="prof-phone" value="' + esc(f.phone) + '"' + (busy ? ' disabled' : '') + '>' +
+          '<small class="muted">10 หลัก ขึ้นต้นด้วย 06, 08 หรือ 09</small>' + err('phone') + '</label>' +
+        '<div class="btn-row set-acts">' + (dirty ? btn('ยกเลิกที่แก้', 'prof-reset', { cls: 'ghost', disabled: busy }) : '') +
+          btn(icon(ICON.save) + '<span>บันทึก</span>', 'prof-save', { html: true, cls: 'primary', key: 'prof', disabled: !dirty, title: dirty ? '' : 'ยังไม่ได้แก้อะไร' }) + '</div></section>';
+    }
+    // R4-D (145): เงื่อนไขการเล่นของฉัน (ย้ายมาจากหน้าคะแนน — ปุ่ม/คำสั่ง/ฟอร์มเดิม prefsView + savePrefs; เซิร์ฟเวอร์ตรวจสิทธิ์ซ้ำ)
+    var mineForm = ui.prefsForm && ui.prefsForm.memberId === d.memberId && ui.prefsLoadedFor === d.memberId;
+    h += '<section class="card set-prefs" aria-labelledby="mp-t">' + cardHead('mp-t', 'sliders', 'เงื่อนไขการเล่นของฉัน', mineForm ? '' : btn('แก้ไขเงื่อนไขการเล่น', 'my-prefs', { cls: 'sm', key: 'my-prefs', busyText: 'กำลังโหลด…' })) +
+      (mineForm ? prefsEditor(ui.prefsForm) : '') + '</section>';
+    // เครื่องมือผู้จัด/แอดมิน (ทางเข้าหน้าเดิม — ไม่สร้างหน้าใหม่ซ้ำ)
+    if (can('level.confirm') || isAdmin()) {
+      var n = pendingCount(), tiles = '';
+      if (can('level.confirm')) tiles += '<a class="set-tile" href="#/members?view=levels"><span class="st-ico" aria-hidden="true">' + icon(ROUTES.members.icon, 'ico') + '</span>' +
+        '<span class="st-txt"><b>ยืนยันระดับมือ</b><small>' + (n ? 'มี ' + n + ' คนรอยืนยัน' : 'ไม่มีคนรอยืนยันตอนนี้') + '</small></span>' +
+        (n ? '<span class="st-count" aria-hidden="true">' + n + '</span>' : '') + '<span class="st-go" aria-hidden="true">' + icon('M9 5l7 7-7 7', 'ico') + '</span></a>';
+      if (isAdmin()) tiles += '<a class="set-tile" href="#/members"><span class="st-ico gold" aria-hidden="true">' + icon(HICON.shield, 'ico') + '</span>' +
+        '<span class="st-txt"><b>ระดับมือ / บทบาท</b></span><span class="st-go" aria-hidden="true">' + icon('M9 5l7 7-7 7', 'ico') + '</span></a>';
+      h += '<section class="card set-tools" aria-labelledby="st-t">' + cardHead('st-t', 'shield', isAdmin() ? 'เครื่องมือแอดมิน' : 'เครื่องมือผู้จัด') + '<div class="set-tiles">' + tiles + '</div></section>';
+    }
+    return h;
+  }
+  /** บันทึกชื่อ/เบอร์ (ส่งเฉพาะช่องที่เปลี่ยน) — ชื่อซ้ำ = กล่องเตือน + "ใช้ชื่อนี้ต่อ" (confirmDuplicateName เฉพาะชื่อที่ถูกเตือน) */
+  function saveProfile(confirmDup) {
+    var f = ui.prof, d = ui.page.profile; if (!f || !d) return;
+    var e = {}, nick = f.nickname.trim(), ph = f.phone.replace(/[-\s]/g, '');
+    var nickCh = nick !== f.base.nickname, phCh = ph !== f.base.phone;
+    if (nickCh && !nick) e.nickname = 'กรอกชื่อเล่น';
+    else if (nickCh && nick.length > 30) e.nickname = 'ชื่อเล่นไม่เกิน 30 ตัวอักษร';
+    // เบอร์: แบบเดียวกับฟอร์มสมัคร (ลบเบอร์ไม่ได้ — ห้ามส่งค่าว่าง)
+    if (phCh && !ph) e.phone = 'กรุณากรอกเบอร์มือถือ (ลบเบอร์ไม่ได้)';
+    else if (phCh && !/^0[689]\d{8}$/.test(ph)) e.phone = 'เบอร์มือถือต้องเป็นเบอร์ไทย 10 หลัก ขึ้นต้นด้วย 06, 08 หรือ 09';
+    f.errors = e;
+    if (Object.keys(e).length) { render(); var x = document.querySelector('.set-prof .field-err'); if (x) x.scrollIntoView({ block: 'center' }); return; }
+    if (!nickCh && !phCh) { toast('ยังไม่ได้แก้อะไร'); return; }
+    var confirm = confirmDup === true && !!f.dup && normNick(nick) === f.dup.name, sentName = normNick(nick);
+    f.stale = '';
+    act('prof', function (a, rid) {
+      var p = { expectedVersion: f.base.version, commandId: rid };
+      if (f.base.contactVersion != null) p.expectedContactVersion = f.base.contactVersion;
+      if (nickCh) p.nickname = nick;
+      if (phCh) p.phone = ph;
+      if (confirm) p.confirmDuplicateName = true;
+      // ข้อความไทยของงานแก้โปรไฟล์ (ไม่มีรหัสภายใน) — เก็บรายการช่องที่ผิดไว้แสดงใต้ช่อง
+      return Promise.resolve(api.updateMyProfile(a, p)).then(function (r) { return r && !r.ok ? Object.assign({}, r, { message: api.profileErrorText(r), rawErrors: r.errors || [], errors: [] }) : r; });
+    }, function (r) {
+      var x = r.data || {};
+      return x.nicknameChanged && x.phoneChanged ? 'เปลี่ยนชื่อเล่นและเบอร์แล้ว' : x.nicknameChanged ? 'เปลี่ยนชื่อเล่นเป็น ' + (x.nickname || nick) + ' แล้ว' : 'เปลี่ยนเบอร์แล้ว';
+    }, function (r) {
+      var x = r.data || {};
+      // ใช้รุ่นใหม่ต่อทันที (หน้าโหลดใหม่ตามมา) — ฟอร์มกลับเป็นค่าที่บันทึกแล้ว
+      ui.prof = { memberId: f.memberId, nickname: x.nickname || (nickCh ? nick : f.base.nickname), phone: phCh ? ph : f.base.phone, errors: {}, dup: null, stale: '',
+        base: { nickname: x.nickname || (nickCh ? nick : f.base.nickname), phone: phCh ? ph : f.base.phone, version: x.version != null ? x.version : f.base.version, contactVersion: x.contactVersion != null ? x.contactVersion : f.base.contactVersion } };
+    }, function (res) {
+      if (res.code === 'DUPLICATE_NICKNAME') {
+        f.dup = { name: sentName, message: res.message };
+        setTimeout(function () { var w = document.getElementById('prof-dup'); if (w) w.scrollIntoView({ block: 'center' }); }, 0);
+        return true;
+      }
+      if (res.code === 'BAD_PROFILE') {
+        (res.rawErrors || []).forEach(function (x) { if (x && (x.field === 'nickname' || x.field === 'phone')) f.errors[x.field] = api.profileErrorText({ code: x.code, message: x.message }); });
+        if (!Object.keys(f.errors).length) f.errors.nickname = res.message;
+        return true;
+      }
+      if (res.code === 'STALE_VERSION' || res.code === 'VERSION_REQUIRED') {
+        // ข้อมูลถูกแก้จากอีกเครื่อง → โหลดค่าล่าสุด (ฟอร์มกลับเป็นค่าจากเซิร์ฟเวอร์) แล้วให้ผู้ใช้ตรวจ
+        ui.prof = { memberId: null, stale: res.message };
+        setTimeout(function () { load({ silent: true }); }, 0);
+        return true;
+      }
+      if (res.code === 'GUEST_PROFILE_LOCKED') { setTimeout(function () { load({ silent: true }); }, 0); return false; }
+      return false;
+    });
   }
 
   // ======================================================================
@@ -2771,18 +3147,18 @@
     if (d && d.memberId) {
       return '<section class="card">' + cardHead('', 'user', 'ข้อมูลสมาชิกของฉัน') + '<dl class="kv"><dt>ชื่อเล่น</dt><dd>' + esc(d.nickname) + '</dd><dt>ระดับที่แจ้ง</dt><dd>' + esc(d.declaredLevel || '—') + '</dd>' +
         '<dt>ระดับที่ใช้จัดคู่</dt><dd>' + (d.levelStatus === 'confirmed' ? esc(d.verifiedLevel) : badge('รอผู้จัด/แอดมินยืนยัน', 'b-warn')) + '</dd>' +
-        '<dt>เพศ</dt><dd>' + esc({ M: 'ชาย', F: 'หญิง' }[d.mixedType] || 'ไม่ระบุ') + '</dd><dt>เบอร์</dt><dd>' + esc(d.phone || '—') + ' <small class="muted">(เห็นเฉพาะคุณ แอดมิน และผู้จัดรอบที่คุณลงชื่อ)</small></dd>' +
+        '<dt>เพศ</dt><dd>' + esc({ M: 'ชาย', F: 'หญิง' }[d.mixedType] || 'ไม่ระบุ') + '</dd><dt>เบอร์</dt><dd>' + esc(d.phone || '—') + '</dd>' +
         myMoney(d.bills) + '</dl></section>';
     }
     if (ui.role !== 'newcomer') return stateFrame('empty', LIVE ? 'คุณเป็นสมาชิกแล้ว ไม่ต้องสมัครซ้ำ' : 'สลับเป็น "ผู้ใช้ LINE ใหม่" ในแถบทดสอบเพื่อดูฟอร์มสมัคร');
     var f = ui.reg, e = f.errors || {};
     function err(k) { return e[k] ? '<span class="field-err" role="alert">' + esc(e[k]) + '</span>' : ''; }
     var lv = (L.LEVELS || []).map(function (x) { return x.code || x; });
-    return '<section class="card reg">' + cardHead('', 'user', 'สมัครสมาชิกก๊วน') + '<p class="small muted">ยืนยันตัวตนจากบัญชี LINE' + (LIVE ? '' : ' (จำลอง)') + ' • ระดับมือที่แจ้งต้องรอผู้จัดหรือแอดมินยืนยันก่อนถูกจัดลงเกม</p>' +
+    return '<section class="card reg">' + cardHead('', 'user', 'สมัครสมาชิกก๊วน') + ''+
       // R3-AD: สมัครเป็นแขก (คนนอกที่มาเล่นเป็นครั้งคราว) — คิดเงินและเห็นข้อมูลเหมือนสมาชิก ยังต้องกรอกเบอร์
       '<fieldset class="field reg-type"><legend>สมัครเป็น</legend><div class="row">' + [['member', 'สมาชิกก๊วน'], ['guest', 'มาเป็นแขก']].map(function (x) {
         return '<label class="radio"><input type="radio" name="reg-t" data-model="reg.memberType" value="' + x[0] + '"' + ((f.memberType || 'member') === x[0] ? ' checked' : '') + '> ' + x[1] + '</label>';
-      }).join('') + '</div><small class="muted">แขก = คนนอกที่มาเล่นเป็นครั้งคราว • คิดเงินเหมือนสมาชิก • ผู้จัดกำหนดระดับมือตอนมาถึง</small></fieldset>' +
+      }).join('') + '</div></fieldset>' +
       '<label class="field"><span>ชื่อเล่น *</span><input type="text" maxlength="20" autocomplete="nickname" data-model="reg.nickname" value="' + esc(f.nickname) + '"' +
         (f.dup ? ' aria-describedby="reg-dup" aria-invalid="true"' : '') + '>' + err('nickname') + '</label>' +
       // R3-Z: ชื่อเล่นซ้ำ = เตือน (ไม่ห้าม) — แก้ชื่อแล้วกดสมัครใหม่ หรือ "ใช้ชื่อนี้ต่อ"; ไม่บอกข้อมูลของสมาชิกที่ชื่อซ้ำ
@@ -2794,7 +3170,7 @@
         return '<label class="radio"><input type="radio" name="reg-g" data-model="reg.mixedType" value="' + x[0] + '"' + (f.mixedType === x[0] ? ' checked' : '') + '> ' + x[1] + '</label>';
       }).join('') + '</div>' + err('mixedType') + '</fieldset>' +
       '<label class="field"><span>เบอร์มือถือ (เบอร์ไทย) *</span><input type="tel" inputmode="numeric" maxlength="12" autocomplete="tel" placeholder="06 / 08 / 09 ตามด้วย 8 หลัก" data-model="reg.phone" value="' + esc(f.phone) + '">' +
-        '<small class="muted">10 หลัก ขึ้นต้นด้วย 06, 08 หรือ 09 • เห็นเฉพาะคุณ แอดมิน และผู้จัดรอบที่คุณลงชื่อ</small>' + err('phone') + '</label>' +
+        '<small class="muted">10 หลัก ขึ้นต้นด้วย 06, 08 หรือ 09</small>' + err('phone') + '</label>' +
       '<p class="small muted">* จำเป็นต้องกรอก</p>' +
       '<div class="btn-row">' + btn('สมัครสมาชิก', 'register', { cls: 'primary', key: 'register' }) + '</div></section>';
   }
@@ -2802,6 +3178,801 @@
   // ======================================================================
   // เหตุการณ์
   // ======================================================================
+  // ======================================================================
+  // R4) Home + ประลองยุทธ (แผน docs/r4-event-plan.md ข้อ 1B — หน้าจอร่างด้วยข้อมูลสมมติ)
+  //  ต้นแบบ: MOCK.eventServer (หน่วยความจำ) • หน้าเว็บจริง: api.homeView/eventView/คำสั่ง (ยังไม่มี = "ยังไม่เชื่อมเซิร์ฟเวอร์")
+  //  ปุ่มผู้จัด/แอดมินซ่อนตามแฟล็ก permissions ที่เซิร์ฟเวอร์ส่งมา (ซ่อนปุ่มเท่านั้น เซิร์ฟเวอร์ตรวจซ้ำทุกคำสั่ง)
+  // ======================================================================
+  var ENTRY_LABEL = { awaiting_partner: ['รอคู่หูยืนยัน', 'b-warn'], awaiting_approval: ['รอผู้จัดอนุมัติ', 'b-reserved'], approved: ['อนุมัติแล้ว', 'b-ok'], rejected: ['ไม่อนุมัติ', 'b-muted'],
+    declined: ['คู่หูปฏิเสธ', 'b-muted'], withdrawn: ['ถอนคำเชิญแล้ว', 'b-muted'], expired: ['หมดอายุ', 'b-muted'], superseded: ['ปิดแล้ว (มีทีมอื่น)', 'b-muted'], review: ['รอผู้จัดพิจารณา', 'b-warn'] };
+  var ENTRY_ACTIVE = { awaiting_partner: 1, awaiting_approval: 1, approved: 1, review: 1 };
+  var FX_LABEL = { pending: ['รอแข่ง', 'b-muted'], waiting: ['รอผล', 'b-muted'], in_program: ['อยู่ใน Program', 'b-play'], played: ['แข่งแล้ว', 'b-ok'], bye: ['BYE', 'b-muted'],
+    review: ['รอผู้จัดพิจารณา', 'b-warn'], void: ['ยกเลิก', 'b-muted'], draft: ['ร่าง', 'b-muted'], walkover: ['ชนะผ่าน', 'b-muted'] };
+  var LV_GROUPS = [['P', ['P+', 'P', 'P-']], ['S', ['S+', 'S', 'S-']], ['N', ['N+', 'N', 'N-']], ['BG', ['BG+', 'BG', 'BG-']]];
+  var TROPHY = 'M8 4h8v5a4 4 0 0 1-8 0zM8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4M12 13v3M9 20h6M10 16h4v4h-4z';
+  var PIN = 'M9 4h6l-1 6 3 3v1H7v-1l3-3zM12 14v6';
+  function lvVal(c) { var i = L.LEVELS.indexOf(c); return i < 0 ? 0 : 12 - i; }
+  function koRoundLabel(round, maxRound) { var left = Math.pow(2, maxRound - round + 1); return left === 2 ? 'รอบชิงชนะเลิศ' : left === 4 ? 'รอบรองชนะเลิศ' : 'รอบ ' + left + ' ทีม'; }
+  // ---------- ข้อมูล ----------
+  var EV_NA = { ok: false, code: 'NOT_AVAILABLE', message: 'หน้านี้ยังไม่เชื่อมเซิร์ฟเวอร์' };
+  var EV_NET = { ok: false, code: 'NETWORK', message: 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้' };
+  function evDelay(fn) { return new Promise(function (res) { setTimeout(function () { res(fn()); }, 120); }); }
+  function evOffline() { return !LIVE && api.devtools && api.devtools.getSimulation && api.devtools.getSimulation().offline; }
+  /** ข้อมูลสาธารณะจาก sessionInfo (ตัวเอง + รายชื่อชื่อเล่น/มือ) ให้ adapter ประกอบหน้า — ไม่เก็บลงเครื่อง */
+  function evCtx() { var v = ui.view || {}; return { me: v.me || null, members: v.members || [], now: Date.now() }; }
+  /** เซิร์ฟเวอร์รุ่นเก่า (ยังไม่มีมุมมอง R4) → หน้าบอกว่ายังไม่เปิดใช้ ไม่ใช่ "เน็ตหลุด" */
+  function evOld(r) { return r && !r.ok && (r.code === 'UNKNOWN_VIEW' || r.code === 'UNKNOWN_ACTION') ? EV_NA : r; }
+  var evApi = {
+    home: function (a) {
+      if (EVS) return evDelay(function () { return evOffline() ? EV_NET : { ok: true, data: EVS.homeView(a.memberId, ui.role) }; });
+      return typeof api.homePage === 'function' ? api.homePage(a, evCtx()).then(evOld) : Promise.resolve(EV_NA);
+    },
+    event: function (a, q) {
+      if (EVS) return evDelay(function () { return evOffline() ? EV_NET : { ok: true, data: EVS.eventView(a.memberId, ui.role, q) }; });
+      return typeof api.eventPage === 'function' ? api.eventPage(a, q, evCtx()).then(evOld) : Promise.resolve(EV_NA);
+    },
+    cmd: function (name, a, p) {
+      if (EVS) return evDelay(function () { return evOffline() ? EV_NET : EVS.command(name, a.memberId, ui.role, p); });
+      // เซิร์ฟเวอร์จริง: แปลง payload ตามสัญญา + expectedVersion จากข้อมูลบนจอ (เซิร์ฟเวอร์ตรวจสิทธิ์ซ้ำทุกคำสั่ง)
+      return typeof api.eventCmd === 'function' ? api.eventCmd(name, a, p, ui.route === 'home' ? ui.page.home : ui.page.event) : Promise.resolve(EV_NA);
+    }
+  };
+  /** ป้ายเกมประลองยุทธในโปรแกรม/คิว/ประวัติ: เซิร์ฟเวอร์ส่ง g.event — ต้นแบบเติมจากข้อมูลสมมติ */
+  function decorateEventGames() {
+    if (!EVS) return;
+    var tags = EVS.gameTags();
+    function deco(list) { (list || []).forEach(function (g) { if (g && g.gameId && tags[g.gameId] && !g.event) g.event = tags[g.gameId]; }); }
+    var p = ui.page;
+    if (p.program) { deco(p.program.queue); deco(p.program.courts); }
+    if (p.matching) { deco(p.matching.queue); deco(p.matching.active); }
+    if (p.history) deco(p.history.games);
+  }
+  function evTagHtml(g) {
+    var t = g && g.event; if (!t) return '';
+    // แชท 22: ช่อง event จากเซิร์ฟเวอร์ (divisionName/matchCode อาจเป็น null) • มี eventId + เปิดหน้าประลองได้ = แตะป้ายไปตารางแข่งของ Season นั้น
+    var txt = 'ประลองยุทธ · Season ' + esc(t.seasonNo) + (t.divisionName ? ' · รุ่น ' + esc(t.divisionName) : '') + (t.roundLabel ? ' · ' + esc(t.roundLabel) : '') + (t.matchCode ? ' · ' + esc(t.matchCode) : '');
+    if (t.eventId && ROUTES.event && ROUTES.event.roles.indexOf(ui.role) !== -1) {
+      return '<a class="evtag" href="#/event?season=' + encodeURIComponent(t.eventId) + '&amp;tab=schedule" aria-label="' + txt + ' (เปิดตารางแข่ง)">' + icon(TROPHY, 'ico') + '<span>' + txt + '</span></a>';
+    }
+    return '<span class="evtag">' + icon(TROPHY, 'ico') + '<span>' + txt + '</span></span>';
+  }
+  // ---------- ตัวช่วยแสดงผล ----------
+  var evDayFmt = new Intl.DateTimeFormat('th-TH', { timeZone: 'Asia/Bangkok', weekday: 'short', day: 'numeric', month: 'short' });
+  function evDT(ms) { return ms ? evDayFmt.format(new Date(ms)) + ' ' + hhmm(ms) : 'ยังไม่กำหนด'; }
+  function evRange(a, b) { return a || b ? evDT(a) + ' – ' + evDT(b) : 'ยังไม่กำหนด'; }
+  function evLeft(ms, now) {
+    var d = ms - now; if (!ms || d <= 0) return '';
+    var dd = Math.floor(d / 86400000), hh = Math.floor(d % 86400000 / 3600000), mm = Math.floor(d % 3600000 / 60000);
+    return dd ? dd + ' วัน ' + hh + ' ชม.' : hh ? hh + ' ชม. ' + mm + ' นาที' : Math.max(1, mm) + ' นาที';
+  }
+  function fmtLabel(e) { return e.format === 'knockout' ? 'Knockout • แพ้คัดออก' : e.format === 'league' ? 'League • พบกันหมด ' + (e.legs || 1) + ' ครั้ง' : 'ยังไม่เลือกรูปแบบ'; }
+  function phaseChip(e) { return '<span class="ph-chip ph-' + esc(e.phase) + '">' + esc(e.phaseLabel || e.phase) + '</span>'; }
+  function pName(p) { return p ? '<span class="nm">' + esc(p.nickname) + '</span>' + (p.guest ? ' ' + GUEST_TAG : '') : '?'; }
+  function pChip(p) { return '<span class="evp">' + (p && p.noLevel ? '' : lv(p && p.level) + ' ') + pName(p) + '</span>'; }
+  function teamHtml(players) { return '<span class="evteam">' + (players || []).map(pChip).join('<span class="amp" aria-hidden="true">+</span>') + '</span>'; }
+  function teamText(players) { return (players || []).map(function (p) { return p.nickname + ' (' + (p.level || '?') + ')'; }).join(' + '); }
+  function evTeams(d) {
+    if (d._tm) return d._tm;
+    var m = {};
+    (d.teams || []).forEach(function (t) { m[t.entryId] = t; });
+    (d.admin ? d.admin.entries : []).forEach(function (en) { if (!m[en.entryId]) m[en.entryId] = { entryId: en.entryId, divisionId: en.divisionId, players: [en.inviter, en.partner] }; });
+    d._tm = m; return m;
+  }
+  function isMyTeam(d, id) { var t = id && evTeams(d)[id], me = myId(); return !!(t && t.players.some(function (p) { return p && p.memberId === me; })); }
+  function evGo(o) {
+    var q = { season: ui.ev.season || (ui.page.event && ui.page.event.event ? ui.page.event.event.eventId : ''), tab: ui.ev.tab, div: ui.ev.div || '' };
+    Object.keys(o || {}).forEach(function (k) { q[k] = o[k]; });
+    go('event', q);
+  }
+  function evBtnGo(label, o, cls) {
+    var data = {}; Object.keys(o).forEach(function (k) { data[k] = o[k]; });
+    return btn(label, 'ev-go', { cls: cls || '', data: data });
+  }
+  /** คำนวณสิทธิ์สมัครเพื่อแสดงผลเท่านั้น (เซิร์ฟเวอร์ตรวจซ้ำ: มือที่ยืนยัน เพดาน รายการมือที่รับ) */
+  function evElig(m, dv) {
+    if (!m) return { ok: false, message: 'ไม่พบสมาชิก' };
+    if (m.canApply === false) return { ok: false, message: 'แขกที่ไม่มี LINE สมัครไม่ได้' };
+    if (m.levelStatus && m.levelStatus !== 'confirmed') return { ok: false, message: 'รอยืนยันระดับมือ' };
+    if (!m.level) return { ok: false, message: 'ยังไม่มีระดับมือ' };
+    if (lvVal(m.level) > lvVal(dv.capLevel)) return { ok: false, message: 'มือ ' + m.level + ' เกินเพดาน ' + dv.capLevel };
+    if (dv.allowedLevels.indexOf(m.level) === -1) return { ok: false, message: 'รุ่นนี้ไม่เปิดรับมือ ' + m.level };
+    return { ok: true, message: '' };
+  }
+  function shuttleArt(cls) {
+    return '<svg class="' + (cls || 'evb-sh') + '" viewBox="0 0 56 64" aria-hidden="true" focusable="false"><path class="sb-sk" d="M6 12h26l-7.3 29H13.3z"/>' +
+      '<path class="sb-rb" d="M12.5 12l3.4 29M19 12v29M25.5 12l-3.4 29M8.2 21h21.6M10.4 31h17.2"/><rect class="sb-band" x="12.5" y="40" width="13" height="4" rx="1.5"/><path class="sb-ck" d="M13 44h12v2.6a6 6 0 0 1-12 0z"/></svg>';
+  }
+
+  // ---------- Home ----------
+  function pageHome() {
+    var d = ui.page.home;
+    if (!d) return stateFrame('empty');
+    var h = d.banner ? bannerCard(d.banner, d.now) : noEventCard();
+    if (d.invites && d.invites.length) h += invitesBox(d.invites, d.now);
+    if (d.sent && d.sent.length) h += sentBox(d.sent);
+    if (d.organizer) h += orgTodoCard(d.organizer);
+    h += annListCard(d.announcements || []);
+    if (d.organizer && d.permissions.canManageAnnouncements) h += annManageCard(d.organizer.announcements || [], d.now);
+    return '<div class="home-grid">' + h + '</div>';
+  }
+  function bannerCard(b, now) {
+    var url = b.coverImageUrl && /^https:\/\/\S+$/i.test(b.coverImageUrl) && !ui.ev.imgFail[b.coverImageUrl] ? b.coverImageUrl : '';
+    var my = b.myEntry, active = my && ENTRY_ACTIVE[my.status];
+    var cta;
+    // มีทีมแล้ว: ช่วงแข่ง → ตาราง (คู่ของฉัน), จบแล้ว → ผล, อื่น ๆ → สถานะใบสมัคร
+    if (active && b.phase === 'in_progress') cta = evBtnGo('ดูตารางแข่งของฉัน', { season: b.eventId, tab: 'schedule' }, 'primary');
+    else if (active && b.phase === 'finished') cta = evBtnGo('ดูผลการแข่งขัน', { season: b.eventId, tab: 'reward' }, 'primary');
+    else if (active) cta = evBtnGo('ดูสถานะของฉัน', { season: b.eventId, tab: 'register' }, 'primary');
+    else if (b.phase === 'registering') cta = evBtnGo('ลงทะเบียน', { season: b.eventId, tab: 'register' }, 'primary');
+    else if (b.phase === 'in_progress') cta = evBtnGo('ดูตารางแข่ง', { season: b.eventId, tab: 'schedule' }, 'primary');
+    else if (b.phase === 'finished') cta = evBtnGo('ดูผลการแข่งขัน', { season: b.eventId, tab: 'reward' }, 'primary');
+    else cta = evBtnGo('ดูรายละเอียด', { season: b.eventId, tab: 'register' }, 'primary');
+    var count = b.phase === 'registering' ? '<p class="evb-count" role="status">' + icon('M12 7v5l3 2M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z', 'ico') + 'ปิดรับใน ' + esc(evLeft(b.regCloseAt, now)) + '</p>'
+      : b.phase === 'upcoming' ? '<p class="evb-count">' + icon('M12 7v5l3 2M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z', 'ico') + 'เปิดรับใน ' + esc(evLeft(b.regOpenAt, now)) + '</p>' : '';
+    var mine = '';
+    if (my) {
+      var lab = ENTRY_LABEL[my.status] || [my.status, 'b-muted'], other = my.iAmInviter ? my.partner : my.inviter;
+      mine = '<div class="evb-mine"><span class="small">ทีมของฉัน' + (my.divisionName ? ' • รุ่น ' + esc(my.divisionName) : '') + '</span><div class="row between">' + teamHtml([my.iAmInviter ? my.inviter : my.partner, other]) + badge(lab[0], lab[1]) + '</div>' +
+        (active ? '' : '') + '</div>';
+    }
+    return '<section class="ev-banner ph-' + esc(b.phase) + '" aria-labelledby="evb-t">' +
+      '<div class="evb-cover' + (url ? '' : ' no-img') + '">' + (url ? '<img class="ev-cover" src="' + esc(url) + '" alt="" loading="lazy" decoding="async">' : '') +
+      '<div class="evb-art" aria-hidden="true">' + shuttleArt() + '<i class="sp s1"></i><i class="sp s2"></i><i class="sp s3"></i></div>' +
+      '<span class="evb-season">Season ' + esc(b.seasonNo) + '</span>' + phaseChip(b) + '</div>' +
+      '<div class="evb-body"><p class="evb-kicker">' + icon(TROPHY, 'ico') + 'ประลองยุทธ</p><h2 id="evb-t">' + esc(b.name) + '</h2><p class="evb-fmt">' + esc(fmtLabel(b)) + (b.teamCount ? ' • อนุมัติแล้ว ' + b.teamCount + ' ทีม' : '') + '</p>' +
+      '<dl class="evb-dl"><div><dt>รับสมัคร</dt><dd>' + esc(evRange(b.regOpenAt, b.regCloseAt)) + '</dd></div><div><dt>ช่วงแข่งขัน</dt><dd>' + esc(evRange(b.playStartAt, b.playEndAt)) + '</dd></div></dl>' +
+      count + mine + '<div class="btn-row">' + cta + '</div></div></section>';
+  }
+  function noEventCard() {
+    return '<section class="card ev-none" aria-labelledby="evn-t">' + cardHead('evn-t', TROPHY, 'ยังไม่มีกิจกรรมที่เปิดอยู่') +
+      '<div class="btn-row">' + btn('ไปที่โปรแกรมก๊วน', 'ev-nav', { cls: 'primary', data: { r: 'program' } }) + '</div></section>';
+  }
+  function inviteItem(iv, now) {
+    var k = 'evinv:' + iv.entryId;
+    return '<li class="inv"><div class="inv-who">' + pChip(iv.inviter) + '<span class="small">ชวนคุณลงคู่</span></div>' +
+      '<p class="inv-what"><b>Season ' + esc(iv.seasonNo) + ' · รุ่น ' + esc(iv.divisionName) + '</b> <span class="small muted">' + esc(iv.eventName) + '</span></p>' +
+      '<p class="small inv-left">' + icon('M12 7v5l3 2M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z', 'ico') + 'ตอบได้อีก ' + esc(evLeft(iv.expiresAt, now) || '—') + ' (ปิด ' + esc(evDT(iv.expiresAt)) + ')</p>' +
+      '<div class="btn-row">' + btn('ยืนยันเข้าร่วม', 'ev-respond', { cls: 'primary', key: k, data: { e: iv.entryId, v: '1' } }) +
+      btn('ปฏิเสธ', 'ev-respond', { cls: 'ghost', key: k, data: { e: iv.entryId, v: '0', n: iv.inviter.nickname } }) +
+      (ui.route === 'home' ? evBtnGo('ดูกติกา', { season: iv.eventId, tab: 'register' }, 'ghost') : '') + '</div></li>';
+  }
+  function invitesBox(list, now) {
+    return '<section class="card inv-box" aria-labelledby="inv-t">' + cardHead('inv-t', 'users', 'รอฉันตอบรับ', '<span class="cnt-pill">' + list.length + '</span>') +
+      '<ul class="inv-list">' + list.map(function (iv) { return inviteItem(iv, now); }).join('') + '</ul></section>';
+  }
+  /** คำเชิญที่ฉันส่ง (รอคู่หูยืนยัน) — คัดลอกลิงก์ส่งให้คู่หูทางแชทส่วนตัว (X6 ไม่มี push) */
+  function sentBox(list) {
+    return '<section class="card inv-box sent" aria-labelledby="snt-t">' + cardHead('snt-t', 'users', 'คำเชิญที่ฉันส่ง', '<span class="cnt-pill">' + list.length + '</span>') + '<ul class="inv-list">' + list.map(function (s) {
+      return '<li class="inv"><p class="inv-what"><b>รอ ' + esc(s.partnerNickname) + ' ยืนยัน</b> <span class="small muted">รุ่น ' + esc(s.divisionName) + '</span></p><div class="btn-row">' +
+        btn('คัดลอกลิงก์คำเชิญ', 'ev-copy', { cls: 'sm', data: { r: s.inviteRef || '' } }) + evBtnGo('ดูสถานะ', { season: s.eventId, tab: 'register' }, 'sm ghost') + '</div></li>';
+    }).join('') + '</ul></section>';
+  }
+  function orgTodoCard(o) {
+    function kpi(n, label, go2, warn) { return '<button type="button" class="todo' + (n && warn ? ' hot' : '') + '" data-act="ev-go" data-tab="' + go2 + '"><b>' + n + '</b><span>' + esc(label) + '</span></button>'; }
+    return '<section class="card org-todo" aria-labelledby="ot-t">' + cardHead('ot-t', 'shield', 'งานผู้จัด Event') +
+      '<div class="todo-row">' + (o.kpis || [[o.awaitingApproval, 'รออนุมัติ', 'register', true], [o.awaitingPartner, 'รอคู่หูยืนยัน', 'register'], [o.schedulePending || 0, 'รอยืนยันสาย', 'schedule', true]]).map(function (k) { return kpi(k[0], k[1], k[2], k[3]); }).join('') + '</div>' +
+      (o.drafts.length ? '<ul class="draft-list">' + o.drafts.map(function (x) {
+        return '<li><span><b>Season ' + esc(x.seasonNo) + '</b> · ' + esc(x.name) + ' ' + badge('ร่าง', 'b-muted') + '</span>' + evBtnGo('แก้ร่าง', { season: x.eventId, form: x.eventId, step: '1' }, 'sm') + '</li>';
+      }).join('') + '</ul>' : '') +
+      '<label class="field">แบนเนอร์หน้า Home<select data-model="evBanner">' + opt('', 'ไม่แสดงแบนเนอร์', !o.bannerEventId) +
+      o.bannerChoices.map(function (c) { return opt(c.eventId, 'Season ' + c.seasonNo + ' · ' + c.name, o.bannerEventId === c.eventId); }).join('') + '</select></label>' +
+      '<div class="btn-row">' + evBtnGo('+ สร้าง Event ใหม่', { form: 'new', step: '1', season: '' }, 'primary') + '</div></section>';
+  }
+  function annCardHtml(a, extra) {
+    return '<article class="ann' + (a.pinned ? ' pinned' : '') + '">' + (a.pinned ? '<span class="ann-pin">' + icon(PIN, 'ico') + 'ปักหมุด</span>' : '') +
+      '<h3>' + esc(a.title) + '</h3>' + (a.body ? '<p>' + esc(a.body) + '</p>' : '') + annImg(a.imageUrl) + (a.showUntil ? '<p class="small muted">แสดงถึง ' + esc(evDT(a.showUntil)) + '</p>' : '') + (extra || '') + '</article>';
+  }
+  /** แชท 22: รูปประกาศ (https เท่านั้น) — โหลดไม่ได้ = ซ่อนรูป คงข้อความ (ตัวจับ error เดียวกับรูปปก) */
+  function annImg(u) { return u && /^https:\/\/\S+$/i.test(u) && !ui.ev.imgFail[u] ? '<img class="ev-cover ann-img" src="' + esc(u) + '" alt="" loading="lazy" decoding="async">' : ''; }
+  function annListCard(list) {
+    return '<section class="card ann-card" aria-labelledby="an-t">' + cardHead('an-t', 'M4 10v4h3l6 4V6L7 10zM16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11', 'ประกาศในก๊วน') +
+      (list.length ? list.map(function (a) { return annCardHtml(a); }).join('') : '<p class="muted">ยังไม่มีประกาศ</p>') + '</section>';
+  }
+  function annManageCard(list, now) {
+    var f = ui.annf, h = '';
+    if (f) {
+      var pv = { title: f.title || '(ยังไม่มีหัวข้อ)', body: f.body, imageUrl: f.img, pinned: f.pinned, showUntil: f.until ? Date.parse(f.until + 'T23:59:00+07:00') : null };
+      h += '<div class="annf formgrid"><label class="field">หัวข้อ<input type="text" maxlength="80" data-model="annf.title" data-fk="annf-t" value="' + esc(f.title) + '"></label>' +
+        '<label class="field">ข้อความ<textarea rows="3" maxlength="500" data-model="annf.body" data-fk="annf-b">' + esc(f.body) + '</textarea></label>' +
+        '<label class="field">ลิงก์รูป (https:// ไม่บังคับ)<input type="url" inputmode="url" maxlength="500" data-model="annf.img" data-fk="annf-i" value="' + esc(f.img || '') + '" placeholder="https://…"></label>' +
+        (f.bodyUnknown ? '<p class="note small">ประกาศนี้ยังไม่เผยแพร่ ระบบไม่ได้ส่งข้อความเดิมมา • พิมพ์ข้อความก่อนบันทึก (บันทึกแล้วข้อความเดิมจะถูกแทน)</p>' : '') +
+        '<div class="row2"><label class="field">เริ่มแสดง<input type="date" data-model="annf.from" value="' + esc(f.from) + '"></label><label class="field">สิ้นสุด (ไม่บังคับ)<input type="date" data-model="annf.until" value="' + esc(f.until) + '"></label></div>' +
+        '<label class="check"><input type="checkbox" data-model="annf.pinned"' + (f.pinned ? ' checked' : '') + '> ปักหมุดไว้บนสุด</label>' +
+        '<p class="small muted">ตัวอย่างที่สมาชิกจะเห็น</p>' + annCardHtml(pv) +
+        '<div class="btn-row">' + btn('ยกเลิก', 'ann-cancel', { cls: 'ghost' }) + btn('บันทึกร่าง', 'ann-save', { key: 'ann-save', data: { pub: '0' } }) + btn('เผยแพร่', 'ann-save', { cls: 'primary', key: 'ann-save', data: { pub: '1' } }) + '</div></div>';
+    }
+    h += '<ul class="ann-admin">' + list.map(function (a) {
+      var st = a.status === 'hidden' ? badge('ซ่อน', 'b-muted') : a.status === 'draft' ? badge('ร่าง', 'b-muted') : a.visibleNow ? badge('กำลังแสดง', 'b-ok') : badge('นอกช่วงแสดง', 'b-warn');
+      var k = 'ann:' + a.announcementId, dt = { id: a.announcementId };
+      // แชท 22: eventAdminView ส่ง body/imageRef แล้ว → ปักหมุด/เผยแพร่ได้ทันที • เซิร์ฟเวอร์รุ่นเก่า (bodyKnown=false) ยังต้องผ่าน "แก้ไข" (กันข้อความหาย)
+      var nb = a.bodyKnown === false;
+      function b2(label, what, cls, dis) { return btn(label, 'ann-set', { cls: 'sm ' + (cls || 'ghost'), key: k, data: { id: a.announcementId, a: what }, disabled: !!dis, title: dis ? 'กด "แก้ไข" แล้วบันทึกพร้อมข้อความ' : '' }); }
+      return '<li><div class="row between"><b class="ann-t">' + (a.pinned ? icon(PIN, 'ico') + ' ' : '') + esc(a.title) + '</b>' + st + '</div>' + (a.body ? '<p class="small ann-body">' + esc(a.body) + '</p>' : '') + annImg(a.imageUrl) + '<div class="btn-row wrap">' +
+        b2(a.pinned ? 'เลิกปักหมุด' : 'ปักหมุด', a.pinned ? 'unpin' : 'pin', '', nb) + b2('▲ ขึ้น', 'up') + b2('▼ ลง', 'down') +
+        (a.status === 'published' ? b2('ซ่อน', 'hide') : b2('เผยแพร่', 'publish', 'primary', nb)) + btn('แก้ไข', 'ann-edit', { cls: 'sm ghost', data: dt }) + '</div></li>';
+    }).join('') + '</ul>';
+    return '<section class="card" aria-labelledby="am-t">' + cardHead('am-t', 'sliders', 'จัดการประกาศ', f ? '' : btn('+ เพิ่มประกาศ', 'ann-new', { cls: 'sm primary' })) +
+      h + '</section>';
+  }
+
+  // ---------- ประลองยุทธ ----------
+  function pageEvent() {
+    var d = ui.page.event;
+    if (!d) return stateFrame('empty');
+    if (ui.ev.form) return evFormPage(d);
+    var e = d.event, P = d.permissions || {}, h = '';
+    h += '<div class="ev-top">' + (d.seasons && d.seasons.length ? '<label class="field ev-season">เลือก Season<select data-model="evSeason">' + d.seasons.map(function (s) {
+      return opt(s.eventId, 'Season ' + s.seasonNo + ' · ' + s.name + ' (' + s.phaseLabel + ')', e && e.eventId === s.eventId);
+    }).join('') + '</select></label>' : '') + (P.canManageEvent ? '<div class="btn-row">' + evBtnGo('+ สร้าง Event', { form: 'new', step: '1', season: '' }, 'sm primary') + '</div>' : '') + '</div>';
+    if (d.inviteLookup) {
+      var il = d.inviteLookup;
+      h += !il.found ? '<p class="note" role="alert">ไม่พบคำเชิญจากลิงก์นี้ หรือคำเชิญหมดอายุแล้ว</p>'
+        : !il.mine ? '<p class="note" role="alert">คำเชิญนี้ไม่ใช่ของคุณ • ตอบแทนคนอื่นไม่ได้ ให้คู่หูเปิดลิงก์จาก LINE ของตัวเอง</p>'
+        : il.status !== 'awaiting_partner' ? '<p class="note" role="status">คำเชิญนี้ดำเนินการแล้ว (' + esc((ENTRY_LABEL[il.status] || [il.status])[0]) + ')</p>' : '';
+    }
+    if (!e) return h + stateFrame('empty', 'ยังไม่มี Season ที่เผยแพร่');
+    h += '<section class="ev-hero ph-' + esc(e.phase) + '" aria-labelledby="evh-t"><div class="evh-art" aria-hidden="true">' + shuttleArt() + '</div>' +
+      '<p class="evh-season">Season ' + esc(e.seasonNo) + '</p><h2 id="evh-t">' + esc(e.name) + '</h2><p class="evh-meta">' + phaseChip(e) + ' <span>' + esc(fmtLabel(e)) + '</span></p>' +
+      (e.status === 'cancelled' && e.cancelReason ? '<p class="evh-cancel">ยกเลิกแล้ว • เหตุผล: ' + esc(e.cancelReason) + '</p>' : '') +
+      (e.status === 'draft' && P.canManageEvent ? '<div class="btn-row">' + evBtnGo('แก้ร่างต่อ', { season: e.eventId, form: e.eventId, step: '1' }, 'sm') + '</div>' : '') +
+      (ui.ev.panel ? '' : evHeroTools(d)) + '</section>';
+    // แชท 22: หน้าตรวจทาน/ยืนยันของผู้จัด (ปิด Season / ยกเลิก / เปิดแก้) แทนแท็บ — ปุ่มย้อนกลับของ LINE/เบราว์เซอร์ = ออกจากหน้านี้
+    if (ui.ev.panel) {
+      var pf = { close: [P.canPublishRewards, evClosePanel], cancel: [P.canManageEvent, evCancelPanel], reopen: [P.canReopenSeason, evReopenPanel] }[ui.ev.panel];
+      if (pf && !pf[0]) return h + stateFrame('forbidden', ui.ev.panel === 'reopen' ? 'เปิดแก้ Season ที่ปิดแล้วได้เฉพาะแอดมิน' : 'ทำได้เฉพาะผู้จัด Event และแอดมิน');
+      if (pf) return h + '<div class="ev-panel">' + pf[1](d) + '</div>';
+    }
+    if (P.canManageEvent && d.admin) h += evIssuesCard(d);
+    h += '<div class="ev-tabs" role="tablist" aria-label="ส่วนของประลองยุทธ">' + EV_TABS.map(function (t) {
+      var sel = ui.ev.tab === t[0];
+      return '<button type="button" role="tab" class="ev-tab" data-act="ev-tab" data-v="' + t[0] + '" aria-selected="' + sel + '"' + (sel ? '' : ' tabindex="-1"') + '>' + esc(t[1]) + '</button>';
+    }).join('') + '</div>';
+    if (e.divisions.length > 1) {
+      var curDiv = evCurDiv(d);
+      h += '<div class="chips-scroll ev-divs" role="group" aria-label="กรองรุ่น">' + (d.serverMode ? [] : [['', 'ทุกรุ่น']]).concat(e.divisions.map(function (x) { return [x.divisionId, 'รุ่น ' + x.name]; })).map(function (x) {
+        return '<button type="button" class="chip" data-act="ev-div" data-v="' + esc(x[0]) + '" aria-pressed="' + (curDiv === x[0]) + '">' + esc(x[1]) + '</button>';
+      }).join('') + '</div>';
+    }
+    var body = { register: evTabRegister, teams: evTabTeams, schedule: evTabSchedule, standings: evTabStandings, reward: evTabReward }[ui.ev.tab] || evTabRegister;
+    return h + '<div class="ev-panel" role="tabpanel">' + body(d) + '</div>';
+  }
+  /** รุ่นที่แสดง: เซิร์ฟเวอร์ส่งทีม/ตาราง/คะแนนทีละรุ่น (d.divisionId) — all = ทุกรุ่น (ใช้กับกติกา/มือที่รับ ซึ่งมีครบทุกรุ่น) */
+  function evCurDiv(d, all) { return ui.ev.div || (d.serverMode && !all ? d.divisionId || '' : ''); }
+  function evDivs(d, all) { var cur = evCurDiv(d, all); return d.event.divisions.filter(function (x) { return !cur || x.divisionId === cur; }); }
+  function lvGrid(dv) {
+    return '<div class="lvgrid" aria-label="มือที่รับในรุ่น ' + esc(dv.name) + '">' + L.LEVELS.map(function (c) {
+      var on = dv.allowedLevels.indexOf(c) !== -1, over = lvVal(c) > lvVal(dv.capLevel);
+      return '<span class="lvc' + (on ? ' on' : over ? ' over' : '') + '" title="' + (on ? 'รับ' : over ? 'เกินเพดาน' : 'ไม่รับ') + '">' + esc(c) + '</span>';
+    }).join('') + '</div>';
+  }
+  // แท็บ 1: ลงทะเบียน
+  function evTabRegister(d) {
+    var e = d.event, P = d.permissions || {}, me = d.me, h = '';
+    h += '<section class="card" aria-labelledby="er-t">' + cardHead('er-t', 'calendar', 'กติกาและเวลา') +
+      '<dl class="evb-dl light"><div><dt>รับสมัคร</dt><dd>' + esc(evRange(e.regOpenAt, e.regCloseAt)) + '</dd></div><div><dt>ช่วงแข่งขัน</dt><dd>' + esc(evRange(e.playStartAt, e.playEndAt)) + '</dd></div></dl>' +
+      (e.description ? '<p>' + esc(e.description) + '</p>' : '') + (e.rulesText ? '<p class="small">' + esc(e.rulesText) + '</p>' : '') +
+      '</section>';
+    if (me && me.invites && me.invites.length) h += invitesBox(me.invites, d.now);
+    if (me && me.entry) h += myEntryCard(d, me.entry);
+    var activeEntry = me && me.entry && ENTRY_ACTIVE[me.entry.status];
+    if (me && e.phase === 'registering' && !activeEntry) h += applyCard(d);
+    else if (e.phase === 'upcoming') h += '<p class="note">ยังไม่เปิดรับสมัคร • เปิด ' + esc(evDT(e.regOpenAt)) + '</p>';
+    h += '<section class="card" aria-labelledby="ed-t">' + cardHead('ed-t', 'shield', 'รุ่นและมือที่รับ') + evDivs(d, true).map(function (dv) {
+      var el = me && (me.eligibility || []).filter(function (x) { return x.divisionId === dv.divisionId; })[0];
+      return '<div class="divrow"><div class="row between"><b>รุ่น ' + esc(dv.name) + '</b><span class="small muted">เพดาน ' + esc(dv.capLevel) + ' • อนุมัติแล้ว ' + dv.approvedCount + ' ทีม</span></div>' + lvGrid(dv) +
+        (el ? '<p class="small ' + (el.ok ? 'ok-line' : 'muted') + '">' + (el.ok ? '✓ มือของคุณ (' + esc(me.level) + ') สมัครรุ่นนี้ได้' : '✗ ' + esc(el.message)) + '</p>' : '') +
+        (dv.rewardText ? '<p class="small">รางวัล: ' + esc(dv.rewardText) + '</p>' : '') + '</div>';
+    }).join('') + '</section>';
+    if (P.canApprove && d.admin) h += approvalsCard(d);
+    return h;
+  }
+  function myEntryCard(d, en) {
+    var lab = ENTRY_LABEL[en.status] || [en.status, 'b-muted'], k = 'evme:' + en.entryId;
+    var step = en.status === 'awaiting_partner' ? 1 : en.status === 'awaiting_approval' ? 2 : en.status === 'approved' ? 3 : 0;
+    var next = { awaiting_partner: en.iAmInviter ? 'รอ ' + en.partner.nickname + ' กดยืนยันเข้าร่วมก่อนปิดรับ ' + evDT(en.expiresAt) : 'กดยืนยันในกล่อง "รอฉันตอบรับ"',
+      awaiting_approval: 'ทั้งคู่ยืนยันครบแล้ว • รอผู้จัดตรวจและอนุมัติ', approved: 'อยู่ในรายชื่อผู้เข้าแข่งขันแล้ว • รอผู้จัดสร้างสาย/ตาราง',
+      rejected: 'เหตุผล: ' + (en.decisionReason || '—') + (d.event.phase === 'registering' ? ' • สมัครใหม่ได้ในช่วงรับสมัคร' : ''),
+      declined: 'คู่หูปฏิเสธ • สิทธิ์ของคุณคืนแล้ว สมัครใหม่ได้ในช่วงรับสมัคร', withdrawn: 'ถอนคำเชิญแล้ว • สมัครใหม่ได้ในช่วงรับสมัคร', expired: 'หมดเวลารับสมัครก่อนคู่หูยืนยัน' }[en.status] || '';
+    var acts = '';
+    if (en.status === 'awaiting_partner' && en.iAmInviter) acts = btn('คัดลอกลิงก์คำเชิญ', 'ev-copy', { cls: 'sm', data: { r: en.inviteRef || '' } }) + btn('ถอนคำเชิญ', 'ev-withdraw', { cls: 'sm ghost', key: k, data: { e: en.entryId } });
+    return '<section class="card my-entry st-' + esc(en.status) + '" aria-labelledby="me-t">' + cardHead('me-t', 'user', 'ใบสมัครของฉัน', badge(lab[0], lab[1])) +
+      '<p><b>Season ' + esc(en.seasonNo) + ' · รุ่น ' + esc(en.divisionName) + '</b></p>' + teamHtml([en.inviter, en.partner]) +
+      (step ? '<ol class="stepper" aria-label="ขั้นตอน">' + ['ส่งคำเชิญ', 'คู่หูยืนยัน', 'ผู้จัดอนุมัติ'].map(function (s, i) { return '<li class="' + (i < step ? 'done' : i === step ? 'now' : '') + '">' + esc(s) + '</li>'; }).join('') + '</ol>' : '') +
+      '<p class="small">' + esc(next) + '</p>' + (acts ? '<div class="btn-row">' + acts + '</div>' : '') + '</section>';
+  }
+  function applyCard(d) {
+    var e = d.event, me = d.me, ap = ui.ev.apply;
+    var h = '<section class="card apply" aria-labelledby="ap-t" id="ev-apply">' + cardHead('ap-t', 'users', 'สมัครเป็นคู่');
+    if (!ap || !ap.divisionId) {
+      h += '<div class="divpick">' + e.divisions.map(function (dv) {
+        var el = (me.eligibility || []).filter(function (x) { return x.divisionId === dv.divisionId; })[0] || { ok: false, message: '' };
+        return '<button type="button" class="divbtn" data-act="ev-apply-div" data-d="' + esc(dv.divisionId) + '"' + (el.ok ? '' : ' disabled') + '><b>รุ่น ' + esc(dv.name) + '</b><span class="small">' + (el.ok ? 'สมัครได้' : esc(el.message)) + '</span></button>';
+      }).join('') + '</div>';
+      return h + '</section>';
+    }
+    var dv = e.divisions.filter(function (x) { return x.divisionId === ap.divisionId; })[0];
+    var dir = d.directory || [], meRow = dir.filter(function (m) { return m.memberId === me.memberId; })[0] || me;
+    if (ap.review && ap.partnerId) {
+      var pm = dir.filter(function (m) { return m.memberId === ap.partnerId; })[0];
+      return h + '<div class="review"><p class="small muted">ตรวจก่อนยืนยัน</p><p class="rv-line"><b>Season ' + esc(e.seasonNo) + ' · รุ่น ' + esc(dv.name) + '</b></p>' +
+        teamHtml([{ nickname: meRow.nickname, level: meRow.level }, { nickname: pm.nickname, level: pm.level, guest: pm.memberType === 'guest' }]) +
+        '<p class="small">กด "ยืนยันการสมัคร" = คุณยืนยันแล้ว 1 คน • ระบบส่งคำขอ "รอคู่หูยืนยัน" ให้ ' + esc(pm.nickname) + ' ในแอป (ไม่โพสต์ในกลุ่ม) • คู่หูต้องยืนยันก่อน ' + esc(evDT(e.regCloseAt)) + '</p>' +
+        '<div class="btn-row">' + btn('แก้ไข', 'ev-apply-back', { cls: 'ghost' }) + btn('ยืนยันการสมัคร', 'ev-apply', { cls: 'primary', key: 'ev-apply' }) + '</div></div></section>';
+    }
+    var q = normNick(ap.q || '');
+    var res = q ? dir.filter(function (m) { return m.memberId !== me.memberId && normNick(m.nickname).indexOf(q) !== -1; }).slice(0, 8) : [];
+    h += '<p class="small"><b>รุ่น ' + esc(dv.name) + '</b> • ' + btn('เปลี่ยนรุ่น', 'ev-apply-cancel', { cls: 'sm ghost' }) + '</p>' +
+      '<label class="field">ค้นหาคู่หู (ชื่อเล่น)<input type="search" data-model="ev.apply.q" data-fk="ev-q" value="' + esc(ap.q || '') + '" placeholder="พิมพ์ชื่อเล่น" autocomplete="off"></label>' +
+      (q ? (res.length ? '<ul class="pickl">' + res.map(function (m) {
+        var el = m.hasTeam ? { ok: false, message: 'มีทีมใน Season นี้แล้ว' } : evElig(m, dv);
+        return '<li class="' + (el.ok ? '' : 'no') + '"><span class="evp">' + lv(m.level) + ' <span class="nm">' + esc(m.nickname) + '</span>' + (m.memberType === 'guest' ? ' ' + GUEST_TAG : '') + '</span>' +
+          (el.ok ? btn('เลือก', 'ev-pick', { cls: 'sm primary', data: { m: m.memberId }, aria: 'เลือก ' + m.nickname + ' มือ ' + m.level }) : '<span class="small muted">' + esc(el.message) + '</span>') + '</li>';
+      }).join('') + '</ul>' : '<p class="muted small">ไม่พบชื่อนี้</p>') : '');
+    return h + '</section>';
+  }
+  function approvalsCard(d) {
+    var list = d.admin.entries.filter(function (en) { return en.status === 'awaiting_approval' && (!ui.ev.div || en.divisionId === ui.ev.div); });
+    var waitP = d.admin.entries.filter(function (en) { return en.status === 'awaiting_partner'; }).length;
+    return '<section class="card approvals" aria-labelledby="apv-t">' + cardHead('apv-t', 'shield', 'ใบสมัครรออนุมัติ', '<span class="cnt-pill' + (list.length ? ' hot' : '') + '">' + list.length + '</span>') +
+      '<p class="small muted">รอคู่หูยืนยันอีก ' + waitP + ' รายการ (ยังอนุมัติไม่ได้) • อนุมัติได้หลังปิดรับ แต่ก่อนเริ่มรุ่นนั้น</p>' +
+      (list.length ? '<ul class="apv-list">' + list.map(function (en) {
+        var k = 'evdec:' + en.entryId;
+        return '<li><div class="row between"><b>รุ่น ' + esc(en.divisionName) + '</b>' + (en.selfTeam ? badge('ทีมของคุณ', 'b-reserved') : '') + '</div>' + teamHtml([en.inviter, en.partner]) +
+          '<p class="small muted">ผู้ชวนยืนยัน ' + esc(evDT(en.inviterConfirmedAt)) + ' • คู่หูยืนยัน ' + esc(evDT(en.partnerConfirmedAt)) + '</p>' +
+          '<label class="field small-field">เหตุผล (ต้องใส่เมื่อไม่อนุมัติ — ส่งถึงทั้งคู่เท่านั้น)<input type="text" maxlength="120" data-model="ev.reason.' + esc(en.entryId) + '" value="' + esc(ui.ev.reason[en.entryId] || '') + '"></label>' +
+          '<div class="btn-row">' + btn('ไม่อนุมัติ', 'ev-decide', { cls: 'ghost', key: k, data: { e: en.entryId, v: '0' } }) + btn('อนุมัติ', 'ev-decide', { cls: 'primary', key: k, data: { e: en.entryId, v: '1' } }) + '</div></li>';
+      }).join('') + '</ul>' : '<p class="muted">ไม่มีใบสมัครค้าง</p>') + '</section>';
+  }
+  // แท็บ 2: รายชื่อผู้เข้าแข่งขัน (เฉพาะทีมที่อนุมัติแล้ว)
+  function evTabTeams(d) {
+    var T = d.teams || [], P = d.permissions || {}, e = d.event;
+    return evDivs(d).map(function (dv) {
+      var list = T.filter(function (t) { return t.divisionId === dv.divisionId; }), n = list.filter(function (t) { return t.status !== 'withdrawn'; }).length;
+      var ready = n >= 4 ? badge('ครบเกณฑ์ ' + n + ' ทีม', 'b-ok') : badge('มี ' + n + '/4 ทีม ขาด ' + (4 - n) + ' ทีม', 'b-warn');
+      // แชท 22 (128): ผู้จัด Event/แอดมิน ถอนทีมที่ไม่มา/ถอนตัวหลังยืนยันสาย (Season ยังไม่ปิด)
+      var canWd = P.canManageEvent && dv.status === 'started' && e.status === 'in_progress';
+      return '<section class="card" aria-labelledby="tm-' + esc(dv.divisionId) + '">' + cardHead('tm-' + esc(dv.divisionId), 'users', 'รุ่น ' + esc(dv.name), ready) +
+        (list.length ? '<ol class="team-list">' + list.map(function (t, i) {
+          var wd = t.status === 'withdrawn', open = canWd && !wd && ui.evx.wd === t.entryId;
+          return '<li class="' + (isMyTeam(d, t.entryId) ? 'mine' : '') + (wd ? ' wd' : '') + (open ? ' wd-open' : '') + '"><span class="tno">' + (i + 1) + '</span>' + teamHtml(t.players) +
+            (wd ? badge('ถอนตัว', 'b-muted') : canWd && !open ? btn('ถอนตัว / ไม่มา', 'ev-wd-open', { cls: 'sm ghost danger tm-act', data: { e: t.entryId }, aria: 'ถอนทีม ' + teamText(t.players) }) : '') +
+            (open ? evWithdrawPanel(d, t) : '') + '</li>';
+        }).join('') + '</ol>'
+          : '<p class="muted">ยังไม่มีทีมที่อนุมัติ</p>') + '</section>';
+    }).join('') || stateFrame('empty');
+  }
+  /** แผงถอนทีม (resolveEntryIssue) — บอกผลตามรูปแบบก่อน + เหตุผลบังคับ + ยืนยันอีกชั้นในหน้าต่าง */
+  function evWithdrawPanel(d, t) {
+    var ko = d.event.format === 'knockout', k = 'wd:' + t.entryId;
+    return '<div class="wd-panel" role="group" aria-label="ถอนทีม">' +
+      '<p class="wd-h">' + icon('M12 8v5M12 16.5v.5M10.3 3.9 2.4 18a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z', 'ico') + 'ถอนทีมนี้ออกจากการแข่งขัน</p>' +
+      '<ul class="fx-effects">' + (ko ? '<li>คู่แข่งในแมตช์ถัดไป <b>ชนะผ่าน</b> ทันที (ไม่มีเกม ไม่นับคะแนนก๊วน)</li><li>ถ้ายังไม่รู้คู่แข่ง ต้องรอผลรอบก่อน</li>'
+        : '<li>แมตช์ที่เหลือของทีมนี้ <b>ยกเลิกทั้งหมด</b></li><li><b>ตัดผลทุกเกม</b>ของทีมนี้ออกจากตารางคะแนน (ทีมอื่นอาจเปลี่ยนอันดับ)</li>') +
+      '<li>เกมในประวัติก๊วนยังอยู่ • ย้อนกลับเองไม่ได้</li></ul>' +
+      '<label class="field">เหตุผล (บังคับ • บันทึกเป็นหลักฐาน)<input type="text" maxlength="200" data-model="ev.reason.' + esc(k) + '" data-fk="' + esc(k) + '" value="' + esc(ui.ev.reason[k] || '') + '" placeholder="เช่น แจ้งถอนตัวเพราะบาดเจ็บ"></label>' +
+      evErrLine(k) + '<div class="btn-row">' + btn('ไม่ถอน', 'ev-wd-close', { cls: 'ghost' }) + btn('ถอนทีมนี้', 'ev-wd', { cls: 'danger-solid', key: 'evwd:' + t.entryId, data: { e: t.entryId } }) + '</div></div>';
+  }
+  function evErrLine(k) { var m = ui.evx.err[k]; return m ? '<p class="field-err" role="alert">' + esc(m) + '</p>' : ''; }
+  // แท็บ 3: ตารางแข่งขัน
+  function fxSide(d, f, side) {
+    var id = side === 'A' ? f.teamA : f.teamB, src = side === 'A' ? f.sourceA : f.sourceB, t = id && evTeams(d)[id];
+    var wo = f.status === 'walkover' && !!f.winnerEntryId;
+    var win = (f.status === 'played' && f.result === side) || (wo && f.winnerEntryId === id), lose = (f.status === 'played' && (f.result === 'A' || f.result === 'B') && f.result !== side) || (wo && !!id && f.winnerEntryId !== id);
+    var inner = t ? teamHtml(t.players) : src === 'bye' ? '<span class="muted">BYE</span>' : src && src.indexOf('winner:') === 0 ? '<span class="muted">ผู้ชนะเกม ' + esc(src.slice(7)) + ' • รอผล</span>' : '<span class="muted">รอผล</span>';
+    return '<div class="fx-side' + (win ? ' win' : '') + (lose ? ' lose' : '') + (id && isMyTeam(d, id) ? ' mine' : '') + '">' + inner + (win ? '<span class="fx-win">' + icon(TROPHY, 'ico') + 'ชนะ</span>' : '') + '</div>';
+  }
+  function fxCard(d, f) {
+    var P = d.permissions || {}, st = FX_LABEL[f.status] || [f.status, 'b-muted'], k = 'evfx:' + f.fixtureId, acts = '';
+    if (f.status === 'pending' && f.teamA && f.teamB && P.canSendToProgram) acts = btn('ส่งเข้า Program', 'ev-send', { cls: 'sm primary', key: k, data: { f: f.fixtureId } });
+    else if (f.status === 'in_program' && P.canSendToProgram) acts = btn('คืนแมตช์ (เลื่อนนัด)', 'ev-return', { cls: 'sm ghost', key: k, data: { f: f.fixtureId, c: f.matchCode } });
+    var mine = isMyTeam(d, f.teamA) || isMyTeam(d, f.teamB);
+    var body = f.status === 'bye' ? '<div class="fx-side win">' + (evTeams(d)[f.teamA || f.teamB] ? teamHtml(evTeams(d)[f.teamA || f.teamB].players) : '') + '</div><p class="fx-bye">ผ่านอัตโนมัติ (BYE) • ไม่นับเป็นเกม</p>'
+      : fxSide(d, f, 'A') + '<div class="fx-vs" aria-hidden="true">' + (f.status === 'played' && f.result === 'DRAW' ? 'เสมอ' : 'VS') + '</div>' + fxSide(d, f, 'B') +
+        (f.status === 'walkover' ? '<p class="fx-bye">ชนะผ่าน (คู่แข่งถอนตัว) • ไม่มีเกม</p>' : '');
+    // แชท 22: แมตช์รอพิจารณา (ผลรอบก่อนถูกแก้) → ผู้จัด Event/แอดมินเลือกใช้ผลเดิมหรือแข่งใหม่ พร้อมเหตุผล
+    var rv = f.status === 'review' && P.canManageEvent ? evReviewBox(f) : f.status === 'review' ? '<p class="small muted">ผลรอบก่อนถูกแก้ • รอผู้จัดตรวจแมตช์นี้</p>' : '';
+    return '<li class="fx fx-' + esc(f.status) + (mine ? ' mine' : '') + '" id="fx-' + esc(f.fixtureId) + '"><div class="fx-head"><span class="fx-code">' + esc(f.matchCode) + '</span>' + badge(st[0], st[1]) +
+      (mine ? badge('คู่ของฉัน', 'b-reserved') : '') + '</div>' + body + rv + (acts ? '<div class="btn-row">' + acts + '</div>' : '') + '</li>';
+  }
+  function evReviewBox(f) {
+    var k = 'rv:' + f.fixtureId, key = 'evrv:' + f.fixtureId;
+    return '<div class="fx-rvbox"><p class="small"><b>ผลรอบก่อนถูกแก้</b> ทีมในแมตช์นี้อาจไม่ตรงกับสายล่าสุด • <b>ใช้ผลเดิม</b> = ทีมไม่เปลี่ยน ผลยังใช้ได้ • <b>แข่งใหม่</b> = แมตช์กลับไปรอส่งเข้า Program (เกมเดิมยังอยู่ในประวัติก๊วน)</p>' +
+      '<label class="field">เหตุผล (บังคับ)<input type="text" maxlength="200" data-model="ev.reason.' + esc(k) + '" data-fk="' + esc(k) + '" value="' + esc(ui.ev.reason[k] || '') + '" placeholder="เช่น ตรวจแล้วทีมเดิม"></label>' + evErrLine(k) +
+      '<div class="btn-row">' + btn('ใช้ผลเดิม', 'ev-review', { cls: 'ghost', key: key, data: { f: f.fixtureId, v: 'keep', c: f.matchCode } }) +
+      btn('แข่งใหม่', 'ev-review', { cls: 'primary', key: key, data: { f: f.fixtureId, v: 'replay', c: f.matchCode } }) + '</div></div>';
+  }
+  function evTabSchedule(d) {
+    var e = d.event, P = d.permissions || {}, h = '';
+    h += '<div class="row between ev-filt">' + '<button type="button" class="chip" data-act="ev-mine" aria-pressed="' + ui.ev.mine + '">คู่ของฉัน</button>' +
+      '</div>';
+    return h + evDivs(d).map(function (dv) {
+      var list = (d.fixtures || []).filter(function (f) { return f.divisionId === dv.divisionId; });
+      var head = cardHead('sc-' + esc(dv.divisionId), 'list', 'รุ่น ' + esc(dv.name), phaseChip({ phase: dv.status === 'schedule_pending' ? 'schedule_pending' : dv.status === 'started' ? 'in_progress' : dv.status === 'finished' ? 'finished' : e.phase, phaseLabel: dv.status === 'schedule_pending' ? 'รอยืนยันสาย' : dv.status === 'started' ? 'กำลังแข่ง' : dv.status === 'finished' ? 'จบแล้ว' : 'ยังไม่เริ่ม' }));
+      var sec = '<section class="card sched" aria-labelledby="sc-' + esc(dv.divisionId) + '">' + head;
+      if (dv.status === 'open') {
+        var n = dv.approvedCount, why = e.phase === 'registering' || e.phase === 'upcoming' ? 'ยังเปิดรับสมัคร • สร้างสายได้หลังปิดรับ' : n < 4 ? 'มี ' + n + '/4 ทีม ขาด ' + (4 - n) + ' ทีม' : '';
+        sec += '<p class="muted">' + (n < 4 && e.phase !== 'registering' ? esc('มี ' + n + '/4 ทีม ขาด ' + (4 - n) + ' ทีม • ยังสร้างสายและจัดอันดับรุ่นนี้ไม่ได้') : 'ยังไม่เริ่มการแข่งขัน') + '</p>';
+        if (P.canStartDivision) sec += '<div class="btn-row">' + btn('เริ่มการแข่งขัน', 'ev-start', { cls: 'primary', key: 'evst:' + dv.divisionId, data: { d: dv.divisionId }, disabled: !!why, title: why }) + '</div>' + (why ? '<p class="small muted">' + esc(why) + '</p>' : '');
+        return sec + '</section>';
+      }
+      if (dv.status === 'schedule_pending') {
+        if (P.canSwapBracket && d.admin && d.admin.draftSlots[dv.divisionId]) return sec + swapBoard(d, dv) + '</section>';
+        return sec + '<p class="note">รอผู้จัดยืนยันสาย • ประกาศตารางให้เห็นหลังผู้จัดยืนยัน</p></section>';
+      }
+      if (ui.ev.mine) list = list.filter(function (f) { return isMyTeam(d, f.teamA) || isMyTeam(d, f.teamB); });
+      if (!list.length) return sec + '<p class="muted">' + (ui.ev.mine ? 'ไม่มีแมตช์ของคุณในรุ่นนี้' : 'ยังไม่มีแมตช์') + '</p></section>';
+      return sec + (e.format === 'knockout' ? koBracket(d, list) : leagueList(d, dv, list)) + '</section>';
+    }).join('');
+  }
+  function koBracket(d, list) {
+    var all = (d.fixtures || []).filter(function (f) { return f.divisionId === list[0].divisionId; });
+    var maxR = all.reduce(function (m, f) { return Math.max(m, f.round); }, 0), real = all.filter(function (f) { return f.status !== 'bye'; }), played = real.filter(function (f) { return f.status === 'played'; }).length, out = '';
+    for (var r = 1; r <= maxR; r++) {
+      var fs = list.filter(function (f) { return f.round === r; });
+      if (!fs.length) continue;
+      out += '<div class="ko-round"><h3 class="ko-rh">' + esc(koRoundLabel(r, maxR)) + ' <span class="small muted">' + fs.length + ' คู่</span></h3><ol class="fxlist">' + fs.map(function (f) { return fxCard(d, f); }).join('') + '</ol></div>';
+    }
+    return '<div class="prog"><div class="prog-bar"><i style="width:' + (real.length ? Math.round(played / real.length * 100) : 0) + '%"></i></div><span class="small">แข่งแล้ว ' + played + ' จาก ' + real.length + ' เกม • ไม่มีผลเสมอ • ไม่มีแมตช์ชิงที่ 3</span></div>' +
+      '<div class="ko-bracket" style="--rounds:' + maxR + '">' + out + '</div>';
+  }
+  function leagueList(d, dv, list) {
+    // แชท 22: เกมตัดสิน (stage 'decider', ไม่มีเฟส) แยกเป็นกล่องท้ายตาราง
+    var decs = list.filter(function (f) { return f.stage === 'decider'; });
+    var decHtml = decs.length ? '<div class="ko-round dec-round"><h3 class="ko-rh">' + icon(TROPHY, 'ico') + 'เกมตัดสินอันดับ <span class="small muted">' + decs.length + ' เกม • ไม่มีผลเสมอ</span></h3><ol class="fxlist">' +
+      decs.map(function (f) { return fxCard(d, f); }).join('') + '</ol></div>' : '';
+    list = list.filter(function (f) { return f.stage !== 'decider'; });
+    var all = (d.fixtures || []).filter(function (f) { return f.divisionId === dv.divisionId && f.stage !== 'decider'; });
+    if (!all.length) return decHtml;
+    var phases = []; all.forEach(function (f) { if (phases.indexOf(f.phase) === -1) phases.push(f.phase); }); phases.sort();
+    var cur = +ui.ev.phase || (phases.filter(function (p) { return all.some(function (f) { return f.phase === p && f.status !== 'played'; }); })[0] || phases[0]);
+    var inPh = all.filter(function (f) { return f.phase === cur; }), playedN = inPh.filter(function (f) { return f.status === 'played'; }).length;
+    var show = list.filter(function (f) { return f.phase === cur && (ui.ev.lstat === 'all' || (ui.ev.lstat === 'done' ? f.status === 'played' : f.status !== 'played')); });
+    var h = (phases.length > 1 ? '<div class="chips-scroll" role="group" aria-label="เลือกเฟส">' + phases.map(function (p) { return '<button type="button" class="chip" data-act="ev-phase" data-v="' + p + '" aria-pressed="' + (p === cur) + '">เฟส ' + p + '</button>'; }).join('') + '</div>' : '') +
+      '<div class="prog"><div class="prog-bar"><i style="width:' + (inPh.length ? Math.round(playedN / inPh.length * 100) : 0) + '%"></i></div><span class="small"><b>เฟส ' + cur + ' · แข่งแล้ว ' + playedN + ' จาก ' + inPh.length + ' เกม</b></span></div>' +
+      '<div class="seg" role="group" aria-label="กรองสถานะ">' + [['all', 'ทั้งหมด'], ['todo', 'รอแข่ง'], ['done', 'แข่งแล้ว']].map(function (x) { return '<button type="button" data-act="ev-lstat" data-v="' + x[0] + '" aria-pressed="' + (ui.ev.lstat === x[0]) + '">' + x[1] + '</button>'; }).join('') + '</div>';
+    var rounds = []; show.forEach(function (f) { if (rounds.indexOf(f.round) === -1) rounds.push(f.round); }); rounds.sort(function (a, b) { return a - b; });
+    return h + (rounds.length ? rounds.map(function (r) {
+      return '<div class="ko-round"><h3 class="ko-rh">เฟส ' + cur + ' · รอบ ' + r + '</h3><ol class="fxlist">' + show.filter(function (f) { return f.round === r; }).map(function (f) { return fxCard(d, f); }).join('') + '</ol></div>';
+    }).join('') : '<p class="muted">ไม่มีแมตช์ตามตัวกรอง</p>') + decHtml;
+  }
+  function swapBoard(d, dv) {
+    var slots = d.admin.draftSlots[dv.divisionId], T = evTeams(d), pick = ui.ev.swapPick, busy = !!ui.pending.evswap || readOnly();
+    var undo = (ui.ev.undo[dv.divisionId] || []).length;
+    function sb(i, all) {
+      var id = all[i];
+      if (!id) return '<div class="slotbtn bye" aria-label="ช่อง ' + (i + 1) + ' BYE"><span class="slot-no">ช่อง ' + (i + 1) + '</span><span class="muted">BYE</span></div>';
+      var on = !!(pick && pick.d === dv.divisionId && pick.i === i);
+      return '<button type="button" class="slotbtn' + (on ? ' picked' : '') + '" data-act="ev-slot" data-d="' + esc(dv.divisionId) + '" data-i="' + i + '" aria-pressed="' + on + '"' + (busy ? ' disabled' : '') +
+        ' aria-label="ช่อง ' + (i + 1) + ' ' + esc(teamText(T[id].players)) + '"><span class="slot-no">ช่อง ' + (i + 1) + '</span>' + teamHtml(T[id].players) + '</button>';
+    }
+    var h = '<p class="note">' + (d.event.format === 'knockout' ? 'ร่างสาย (ยังไม่ประกาศ)' : 'ร่างตาราง (ยังไม่ประกาศ)') + '</p>';
+    if (d.event.format === 'knockout') {
+      // เซิร์ฟเวอร์ส่งสายเต็มขนาด (ช่อง BYE = null กระจายแล้ว) • ข้อมูลสมมติส่งเฉพาะทีม (BYE ต่อท้าย)
+      var B = 1; while (B < slots.length) B *= 2;
+      var all = slots.slice(); while (all.length < B) all.push(null);
+      var nT = slots.filter(Boolean).length;
+      var pairs = [];
+      for (var i = 0; i < B; i += 2) pairs.push('<li class="swpair"><span class="swno">คู่ ' + (i / 2 + 1) + '</span>' + sb(i, all) + '<span class="fx-vs" aria-hidden="true">VS</span>' + sb(i + 1, all) + '</li>');
+      h += '<p class="small muted">สาย ' + B + ' ช่อง • ' + nT + ' ทีม • BYE ' + (B - nT) + ' • เล่นจริง ' + (nT - 1) + ' เกม</p><ol class="swlist">' + pairs.join('') + '</ol>';
+    } else {
+      h += '<p class="small muted">League ' + slots.length + ' ทีม × ' + (d.event.legs || 1) + ' เฟส = ' + (d.event.legs || 1) * slots.length * (slots.length - 1) / 2 + ' แมตช์ (คู่ละครั้งต่อเฟส)</p><ol class="swlist">' +
+        slots.map(function (id, i) { return '<li class="swpair one">' + (d.serverMode ? '<div class="slotbtn"><span class="slot-no">ทีม ' + (i + 1) + '</span>' + teamHtml(T[id].players) + '</div>' : sb(i, slots)) + '</li>'; }).join('') + '</ol>' +
+        (d.serverMode ? '' : '');
+    }
+    if (pick && pick.d === dv.divisionId) h += '<p class="small swhint" role="status">เลือกช่อง ' + (pick.i + 1) + ' แล้ว • แตะอีกช่องเพื่อสลับ หรือแตะช่องเดิมเพื่อยกเลิก</p>';
+    return h + '<div class="btn-row">' + btn('ย้อนกลับ', 'ev-undo', { cls: 'ghost', key: 'evswap', data: { d: dv.divisionId }, disabled: !undo }) +
+      btn('ยืนยันสายการแข่งขัน', 'ev-confirm', { cls: 'primary', key: 'evconf:' + dv.divisionId, data: { d: dv.divisionId } }) + '</div>';
+  }
+  // แท็บ 4: ตารางคะแนน
+  function evTabStandings(d) {
+    var e = d.event, T = evTeams(d);
+    return evDivs(d).map(function (dv) {
+      var sec = '<section class="card" aria-labelledby="st-' + esc(dv.divisionId) + '">' + cardHead('st-' + esc(dv.divisionId), 'M5 20V11M12 20V4M19 20v-7M3 20h18', 'รุ่น ' + esc(dv.name));
+      if (e.format === 'league') {
+        var s = d.standings && d.standings[dv.divisionId];
+        if (!s) return sec + '<p class="muted">' + (dv.status === 'schedule_pending' ? 'รอผู้จัดยืนยันตาราง' : 'ยังไม่มีตารางคะแนน') + '</p></section>';
+        return sec + '<p class="small">' + (s.provisional ? badge('อันดับชั่วคราว', 'b-warn') + ' แข่งแล้ว ' + s.playedMatches + ' จาก ' + s.totalMatches + ' เกม • เกมที่ยังไม่แข่งไม่นับเป็นเสมอ' : badge('แข่งครบแล้ว', 'b-ok') + ' รวมทุกเฟส') + '</p>' +
+          evTieBox(d, dv, s) +
+          '<div class="tablewrap"><table class="evst"><caption class="sr-only">ตารางคะแนนรุ่น ' + esc(dv.name) + '</caption><thead><tr><th scope="col">#</th><th scope="col">ทีม</th><th scope="col" title="แข่งแล้ว">แข่ง</th><th scope="col" title="ชนะ-เสมอ-แพ้">ช-ส-พ</th><th scope="col">เหลือ</th><th scope="col">คะแนน</th></tr></thead><tbody>' +
+          s.rows.map(function (r) {
+            var t = T[r.entryId];
+            var rk = r.rank == null ? '<span class="rk rk-q" title="รอผู้จัดตัดสินอันดับ">?</span>' : '<span class="rk rk' + r.rank + '">' + r.rank + '</span>';
+            return '<tr class="' + (isMyTeam(d, r.entryId) ? 'mine' : '') + (r.rank != null && r.rank <= 3 && !s.provisional ? ' top' + r.rank : '') + '"><td>' + rk + '</td><td>' + (t ? t.players.map(pChip).join('') : '?') +
+              (r.manual ? '<span class="mini-tag">ผู้จัดตัดสิน</span>' : '') + '</td><td>' + r.played + '</td><td>' + r.w + '-' + r.d + '-' + r.l + '</td><td>' + r.remaining + '</td><td><b>' + r.pts + '</b></td></tr>';
+          }).join('') + '</tbody></table></div></section>';
+      }
+      var k = d.ko && d.ko[dv.divisionId];
+      if (!k) return sec + '<p class="muted">' + (dv.status === 'schedule_pending' ? 'รอผู้จัดยืนยันสาย' : 'ยังไม่เริ่มการแข่งขัน') + '</p></section>';
+      return sec + '<div class="prog"><div class="prog-bar"><i style="width:' + (k.totalMatches ? Math.round(k.playedMatches / k.totalMatches * 100) : 0) + '%"></i></div><span class="small">แข่งแล้ว ' + k.playedMatches + ' จาก ' + k.totalMatches + ' เกม</span></div>' +
+        (k.known.length ? '<ol class="ranks">' + k.known.map(function (x) { var t = T[x.entryId]; return '<li><span class="rk rk' + x.rank + '">' + x.rank + '</span>' + (t ? teamHtml(t.players) : '') + '</li>'; }).join('') + '</ol>' : '') +
+        '<p class="small muted">' + (k.finalPlayed ? 'จบสายแล้ว • อันดับ 1, 2, 3, 3' : 'รอผลรอบชิง') + '</p></section>';
+    }).join('');
+  }
+  // แท็บ 5: Reward
+  function evTabReward(d) {
+    var e = d.event, P = d.permissions || {};
+    var MEDAL = { 1: 'แชมป์', 2: 'รองแชมป์', 3: 'อันดับ 3' };
+    // แชท 22: ฉลองครั้งเดียวหลังผู้จัดกดยืนยันรางวัลในเครื่องนี้ (ไม่เก็บลงเครื่อง)
+    var party = ui.evx.celebrate === e.eventId ? '<section class="card reward cheer-card" role="status"><div class="confetti" aria-hidden="true">' + new Array(14).join('<i></i>') + '</div><p class="pd-cheer">' + icon(TROPHY, 'ico') + 'ประกาศรางวัลแล้ว! ยินดีด้วยกับทุกทีม</p></section>' : '';
+    return party + evDivs(d).map(function (dv) {
+      var rs = (d.rewards || []).filter(function (r) { return r.divisionId === dv.divisionId && r.status === 'published'; }).sort(function (a, b) { return a.rank - b.rank; });
+      var sec = '<section class="card reward" aria-labelledby="rw-' + esc(dv.divisionId) + '">' + cardHead('rw-' + esc(dv.divisionId), TROPHY, 'รุ่น ' + esc(dv.name), dv.rewardText ? '<span class="small muted">' + esc(dv.rewardText) + '</span>' : '');
+      if (!rs.length) return sec + '<p class="muted">ยังไม่ประกาศรางวัลรุ่นนี้ • ' + (dv.status === 'finished' ? 'รอผู้จัดยืนยัน' : 'ประกาศเมื่อผลครบและผู้จัดยืนยัน') + '</p>' +
+        (P.canPublishRewards && e.status === 'in_progress' ? '<div class="btn-row">' + evBtnGo('ตรวจทานและยืนยันรางวัล', { season: e.eventId, tab: 'reward', panel: 'close' }, 'sm primary') + '</div>' : '') + '</section>';
+      return sec + '<ol class="podium">' + rs.map(function (r) {
+        return '<li class="pd pd' + r.rank + '"><span class="medal" aria-hidden="true">' + icon(TROPHY, 'ico') + '<b>' + r.rank + '</b></span><div><p class="pd-t">' + esc(MEDAL[r.rank] || 'อันดับ ' + r.rank) + '</p>' + teamHtml(r.players) + '</div></li>';
+      }).join('') + '</ol><p class="small muted">ระดับมือ ณ วันแข่ง • ' + (e.format === 'knockout' ? 'ผู้แพ้รอบรองได้อันดับ 3 ร่วมเท่ากัน' : 'อันดับรวมหลังตัดสินเสร็จ') + '</p></section>';
+    }).join('') + (P.canReopenSeason && e.status === 'finished' ? '<section class="card ev-adm-line"><div class="btn-row">' +
+      evBtnGo('เปิดแก้ Season', { season: e.eventId, tab: 'reward', panel: 'reopen' }, 'sm') + '</div></section>' : '');
+  }
+
+  // ---------- R4 แชท 22: งานผู้จัดช่วงท้าย Season (contracts.md หัวข้อ 7) ----------
+  // ซ่อน/เปิดปุ่มตามแฟล็กสิทธิ์จากเซิร์ฟเวอร์เท่านั้น (เซิร์ฟเวอร์ตรวจซ้ำทุกคำสั่ง) • การกระทำที่ย้อนยาก = ตรวจทาน + ติ๊กยืนยัน + หน้าต่างยืนยันอีกชั้น
+  var ICO_WARN = 'M12 8v5M12 16.5v.5M10.3 3.9 2.4 18a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z';
+  var ICO_SCALE = 'M12 4v16M5 20h14M6 8h12M6 8l-3 6a3 3 0 0 0 6 0zM18 8l-3 6a3 3 0 0 0 6 0z';
+  function evDivName(d, id) { var x = (d.event.divisions || []).filter(function (v) { return v.divisionId === id; })[0]; return x ? x.name : ''; }
+  function evTeamHtml(d, id, label) { var t = id && evTeams(d)[id]; return t ? teamHtml(t.players) : '<span class="evteam"><span class="nm">' + esc(label || 'ทีม') + '</span></span>'; }
+  function evTeamTxt(d, id, label) { var t = id && evTeams(d)[id]; return t ? teamText(t.players) : (label || 'ทีม'); }
+  function evPosLabel(pos) { return pos && pos.length === 2 && pos[0] !== pos[1] ? 'อันดับ ' + pos[0] + '–' + pos[1] : 'อันดับ ' + (pos && pos[0]); }
+  /** ปุ่มจัดการ Season ในส่วนหัว (ผู้จัด Event/แอดมิน) */
+  function evHeroTools(d) {
+    var e = d.event, P = d.permissions || {}, b = [];
+    if (P.canPublishRewards && e.status === 'in_progress') b.push(evBtnGo('สรุปรางวัล & ปิด Season', { season: e.eventId, tab: 'reward', panel: 'close' }, 'sm gold'));
+    if (P.canReopenSeason && e.status === 'finished') b.push(evBtnGo('เปิดแก้ Season', { season: e.eventId, tab: 'reward', panel: 'reopen' }, 'sm'));
+    if (P.canManageEvent && /^(published|schedule_pending|in_progress)$/.test(e.status)) b.push(evBtnGo('ยกเลิก Season', { season: e.eventId, tab: ui.ev.tab, panel: 'cancel' }, 'sm hero-danger'));
+    return b.length ? '<div class="btn-row evh-tools">' + b.join('') + '</div>' : '';
+  }
+  /** การ์ด "ต้องจัดการ" — งานที่ต้องตัดสินก่อนปิด Season (eventAdminView.issues) */
+  function evIssuesCard(d) {
+    var list = (d.admin.issues || []);
+    if (!list.length) return '';
+    var e = d.event;
+    return '<section class="card ev-issues" aria-labelledby="iss-t">' + cardHead('iss-t', ICO_WARN, 'ต้องจัดการ', '<span class="cnt-pill hot">' + list.length + '</span>') +
+      '<ul class="iss-list">' + list.map(function (x) {
+        var dn = evDivName(d, x.divisionId), t, s, go2;
+        if (x.kind === 'fixture_review') { t = 'แมตช์ ' + (x.matchCode || '') + ' รอพิจารณา'; s = 'รุ่น ' + dn + ' • ผลรอบก่อนถูกแก้ เลือกใช้ผลเดิมหรือแข่งใหม่'; go2 = 'schedule'; }
+        else if (x.kind === 'decider_needed') { t = 'รุ่น ' + dn + ' คะแนนเท่ากัน'; s = 'สร้างเกมตัดสิน' + (x.requests[0] ? ' (' + evPosLabel(x.requests[0].positions) + ')' : ''); go2 = 'standings'; }
+        else { t = 'รุ่น ' + dn + ' เกมตัดสินยังวนเสมอ'; s = 'ผู้จัดเรียงอันดับเองพร้อมเหตุผล'; go2 = 'standings'; }
+        return '<li class="iss k-' + esc(x.kind) + '"><span class="iss-dot" aria-hidden="true"></span><div class="iss-txt"><b>' + esc(t) + '</b><span class="small">' + esc(s) + '</span></div>' +
+          evBtnGo('ไปจัดการ', { season: e.eventId, tab: go2, div: x.divisionId }, 'sm') + '</li>';
+      }).join('') + '</ul></section>';
+  }
+  /** คะแนนเท่ากัน (League): สร้างเกมตัดสิน / ผู้จัดเรียงอันดับเอง — สมาชิกเห็นเฉพาะสถานะ */
+  function evTieBox(d, dv, s) {
+    var P = d.permissions || {}, A = d.admin, h = '';
+    var iss = A && P.canManageEvent ? (A.issues || []).filter(function (x) { return x.divisionId === dv.divisionId; }) : [];
+    var pend = (d.fixtures || []).filter(function (f) { return f.divisionId === dv.divisionId && f.stage === 'decider' && f.status !== 'played' && f.status !== 'void'; });
+    iss.forEach(function (x) {
+      if (x.kind === 'decider_needed') {
+        h += '<div class="tie-box decider"><p class="tie-h">' + icon(ICO_SCALE, 'ico') + 'คะแนนเท่ากัน ต้องแข่งเกมตัดสิน</p>' + x.requests.map(function (q) {
+          return '<div class="tie-req"><span class="tie-pos">ชิง' + esc(evPosLabel(q.positions)) + '</span><ul class="tie-teams">' + q.teams.map(function (id) { return '<li>' + evTeamHtml(d, id) + '</li>'; }).join('') + '</ul></div>';
+        }).join('') + ''+
+          '<div class="btn-row">' + btn('สร้างเกมตัดสิน', 'ev-decider', { cls: 'primary', key: 'evdc:' + dv.divisionId, data: { d: dv.divisionId, n: dv.name } }) + '</div></div>';
+      } else if (x.kind === 'organizer_decision') {
+        x.groups.forEach(function (g, gi) {
+          var mk = dv.divisionId + ':' + gi, ord = ui.evx.ms[mk];
+          if (!ord || ord.slice().sort().join('|') !== g.teams.slice().sort().join('|')) ord = ui.evx.ms[mk] = g.teams.slice();
+          var rk = 'ms:' + mk;
+          h += '<div class="tie-box organizer"><p class="tie-h">' + icon(ICO_SCALE, 'ico') + 'เกมตัดสินยังวนเสมอ • ' + esc(evPosLabel(g.positions)) + '</p>' +
+            '<p class="small">แต่ละทีมชนะกันเองเท่ากัน ระบบจัดอันดับให้ไม่ได้</p>' +
+            '<ol class="ms-list">' + ord.map(function (id, i) {
+              var r = g.positions[0] + i;
+              return '<li><span class="rk rk' + r + '">' + r + '</span><span class="ms-team">' + evTeamHtml(d, id) + '</span><span class="ms-btns">' +
+                btn('▲', 'ev-ms-move', { cls: 'sm ghost icon-btn', data: { k: mk, i: i, v: -1 }, disabled: i === 0, aria: 'เลื่อนขึ้น ' + evTeamTxt(d, id) }) +
+                btn('▼', 'ev-ms-move', { cls: 'sm ghost icon-btn', data: { k: mk, i: i, v: 1 }, disabled: i === ord.length - 1, aria: 'เลื่อนลง ' + evTeamTxt(d, id) }) + '</span></li>';
+            }).join('') + '</ol>' +
+            '<label class="field">เหตุผล (บังคับ • เก็บเป็นหลักฐาน)<input type="text" maxlength="200" data-model="ev.reason.' + esc(rk) + '" data-fk="' + esc(rk) + '" value="' + esc(ui.ev.reason[rk] || '') + '" placeholder="เช่น ตกลงใช้ผลต่างแต้มรวม"></label>' + evErrLine(rk) +
+            '<div class="btn-row">' + btn('บันทึกอันดับ', 'ev-ms-save', { cls: 'primary', key: 'evms:' + mk, data: { k: mk, d: dv.divisionId, g: gi } }) + '</div></div>';
+        });
+      }
+    });
+    if (pend.length) h += '<p class="note wait">เกมตัดสินรอแข่ง: ' + esc(pend.map(function (f) { return f.matchCode; }).join(', ')) + ' • อันดับที่เท่ากันจะสรุปหลังแข่งจบ</p>';
+    else if (!iss.length && s.needsDecider) h += '<p class="note wait">คะแนนเท่ากันในอันดับต้น ๆ • รอเกมตัดสิน</p>';
+    if (!iss.length && s.needsOrganizer) h += '<p class="note wait">เกมตัดสินยังวนเสมอ • รอผู้จัดตัดสินอันดับ</p>';
+    return h;
+  }
+  /** สิ่งที่ยังค้างก่อนปิด Season (แสดงผลเท่านั้น — เซิร์ฟเวอร์ตรวจซ้ำตอนยืนยัน) */
+  function evCloseBlockers(d) {
+    var A = d.admin || {}, pv = A.rewardPreview || [], out = [], e = d.event;
+    (A.issues || []).forEach(function (x) {
+      var dn = evDivName(d, x.divisionId);
+      out.push({ t: x.kind === 'fixture_review' ? 'แมตช์ ' + x.matchCode + ' (รุ่น ' + dn + ') รอพิจารณา' : x.kind === 'decider_needed' ? 'รุ่น ' + dn + ' คะแนนเท่ากัน ต้องสร้างเกมตัดสิน' : 'รุ่น ' + dn + ' เกมตัดสินวนเสมอ รอผู้จัดเรียงอันดับ',
+        go: { season: e.eventId, tab: x.kind === 'fixture_review' ? 'schedule' : 'standings', div: x.divisionId } });
+    });
+    (d.fixtures || []).filter(function (f) { return f.status === 'in_program'; }).forEach(function (f) {
+      out.push({ t: 'แมตช์ ' + f.matchCode + ' (รุ่น ' + evDivName(d, f.divisionId) + ') อยู่ใน Program รอผล', go: { season: e.eventId, tab: 'schedule', div: f.divisionId } });
+    });
+    e.divisions.forEach(function (dv) {
+      if (dv.status === 'cancelled') return;
+      var has = pv.some(function (r) { return r.divisionId === dv.divisionId; }), hasIss = (A.issues || []).some(function (x) { return x.divisionId === dv.divisionId; });
+      if (!has && !hasIss) out.push({ t: 'รุ่น ' + dv.name + (dv.status === 'open' ? ' ยังไม่เริ่มแข่ง' : ' ยังแข่งไม่จบ / รอเกมตัดสิน'), go: { season: e.eventId, tab: 'schedule', div: dv.divisionId } });
+    });
+    return out;
+  }
+  function evPanelHead(title, sub, cls) {
+    return '<div class="pn-head ' + (cls || '') + '">' + btn('‹ กลับ', 'ev-panel-back', { cls: 'sm ghost' }) + '<div><h2 class="pn-t">' + esc(title) + '</h2><p class="small muted">' + esc(sub) + '</p></div></div>';
+  }
+  /** 1) ยืนยันรางวัล/ปิด Season: ตรวจงานค้าง → ตรวจผู้ได้รางวัล → ติ๊ก + ยืนยันในหน้าต่าง */
+  function evClosePanel(d) {
+    var e = d.event, A = d.admin || {}, pv = A.rewardPreview || [];
+    var h = evPanelHead('สรุปรางวัลและปิด Season', 'Season ' + e.seasonNo + ' · ' + e.name);
+    if (e.status === 'finished') return h + '<p class="note ok">ปิด Season นี้แล้ว • ดูรางวัลที่แท็บ Reward</p><div class="btn-row">' + evBtnGo('ดูรางวัล', { season: e.eventId, tab: 'reward' }, 'primary') + '</div>';
+    if (e.status !== 'in_progress') return h + '<p class="note">ปิด Season ได้เมื่ออยู่ในช่วงแข่งขันเท่านั้น</p>';
+    var bl = evCloseBlockers(d), step = bl.length ? 1 : ui.evx.closeAck ? 3 : 2;
+    h += '<ol class="stepper big" aria-label="ขั้นตอนปิด Season">' + ['ตรวจงานค้าง', 'ตรวจผู้ได้รางวัล', 'ยืนยัน'].map(function (s, i) {
+      return '<li class="' + (i + 1 < step ? 'done' : i + 1 === step ? 'now' : '') + '"' + (i + 1 === step ? ' aria-current="step"' : '') + '>' + esc(s) + '</li>'; }).join('') + '</ol>';
+    h += '<section class="card" aria-labelledby="cl1-t">' + cardHead('cl1-t', ICO_WARN, '1. งานค้าง', bl.length ? '<span class="cnt-pill hot">' + bl.length + '</span>' : badge('ครบแล้ว', 'b-ok')) +
+      (bl.length ? '<ul class="iss-list">' + bl.map(function (x) { return '<li class="iss"><span class="iss-dot" aria-hidden="true"></span><div class="iss-txt"><b>' + esc(x.t) + '</b></div>' + evBtnGo('ไปจัดการ', x.go, 'sm') + '</li>'; }).join('') + '</ul>' +
+        '<p class="small muted">จัดการให้ครบก่อน จึงปิด Season ได้</p>' : '<p class="note ok">ทุกรุ่นแข่งจบ ไม่มีแมตช์ค้างหรือเรื่องรอตัดสิน</p>') + '</section>';
+    var MEDAL = { 1: 'แชมป์', 2: 'รองแชมป์', 3: 'อันดับ 3' };
+    h += '<section class="card" aria-labelledby="cl2-t">' + cardHead('cl2-t', TROPHY, '2. ผู้ได้รางวัล (ตัวอย่าง)', badge('ยังไม่ประกาศ', 'b-muted')) +
+      e.divisions.filter(function (dv) { return dv.status !== 'cancelled'; }).map(function (dv) {
+        var rs = pv.filter(function (r) { return r.divisionId === dv.divisionId; }).sort(function (a, b) { return a.rank - b.rank; });
+        return '<div class="pv-div"><p class="pv-h"><b>รุ่น ' + esc(dv.name) + '</b>' + (dv.rewardText ? ' <span class="small muted">' + esc(dv.rewardText) + '</span>' : '') + '</p>' +
+          (rs.length ? '<ol class="podium pv">' + rs.map(function (r) {
+            return '<li class="pd pd' + r.rank + '"><span class="medal" aria-hidden="true">' + icon(TROPHY, 'ico') + '<b>' + r.rank + '</b></span><div><p class="pd-t">' + esc(MEDAL[r.rank] || 'อันดับ ' + r.rank) +
+              (r.byWalkover ? ' <span class="mini-tag">ชนะผ่าน</span>' : '') + '</p>' + evTeamHtml(d, r.entryId, r.label) + '</div></li>';
+          }).join('') + '</ol>' : '<p class="small muted">ยังสรุปอันดับรุ่นนี้ไม่ได้</p>') + '</div>';
+      }).join('') + '</section>';
+    h += '<section class="card cl-final" aria-labelledby="cl3-t">' + cardHead('cl3-t', 'shield', '3. ยืนยัน') +
+      '<ul class="fx-effects"><li>สมาชิกเห็นรางวัลทันที (แท็บ Reward และหน้า Home)</li><li>ผลทุกแมตช์ของ Season นี้ <b>ล็อก</b> แก้ไม่ได้</li><li>ถ้าพบผลผิด แอดมินเปิดแก้ได้พร้อมเหตุผล แล้วยืนยันรางวัลชุดใหม่ (ชุดเดิมเก็บเป็นประวัติ)</li></ul>' +
+      '<label class="check big-check"><input type="checkbox" data-model="evx.closeAck"' + (ui.evx.closeAck ? ' checked' : '') + (bl.length ? ' disabled' : '') + '> ฉันตรวจรายชื่อผู้ได้รางวัลทุกรุ่นแล้ว</label>' + evErrLine('close') +
+      '<div class="btn-row">' + btn('ยังไม่ปิด', 'ev-panel-back', { cls: 'ghost' }) + btn('ยืนยันรางวัลและปิด Season', 'ev-close', { cls: 'gold-solid', key: 'evclose', disabled: !!bl.length, title: bl.length ? 'จัดการงานค้างก่อน' : '' }) + '</div></section>';
+    return h;
+  }
+  /** 6) ยกเลิก Season: อธิบายผล + เหตุผล + ติ๊ก (ชั้นที่ 1) → หน้าต่างยืนยัน (ชั้นที่ 2) */
+  function evCancelPanel(d) {
+    var e = d.event;
+    var h = evPanelHead('ยกเลิก Season', 'Season ' + e.seasonNo + ' · ' + e.name, 'danger');
+    if (e.status === 'cancelled') return h + '<p class="note">ยกเลิก Season นี้แล้ว</p>';
+    if (e.status === 'finished') return h + '<p class="note err">ปิด Season แล้ว ยกเลิกไม่ได้</p>';
+    var live = (d.fixtures || []).filter(function (f) { return f.status === 'in_program'; }).length;
+    return h + '<section class="card danger-card" aria-labelledby="cn-t">' + cardHead('cn-t', ICO_WARN, 'ก่อนยกเลิก อ่านผลที่จะเกิด') +
+      '<ul class="fx-effects"><li>สมาชิกเห็นป้าย <b>ยกเลิก</b> พร้อมเหตุผลที่คุณใส่</li><li>หยุดรับสมัคร หยุดส่งแมตช์ ใบสมัคร/คำเชิญที่ค้างใช้ต่อไม่ได้</li>' +
+      '<li>เกมที่เล่นไปแล้วยังอยู่ในประวัติก๊วน คะแนนก๊วนไม่หาย</li><li><b>ย้อนกลับไม่ได้</b> ถ้าจะจัดใหม่ให้สร้าง Season ใหม่</li></ul>' +
+      (live ? '<p class="note err">มีแมตช์อยู่ใน Program ' + live + ' แมตช์ (รุ่นที่เปิดอยู่) • ให้ผู้จัดของรอบคืนแมตช์ก่อน</p>' : '') +
+      '<label class="field">เหตุผลที่ยกเลิก (บังคับ • สมาชิกเห็น)<textarea rows="3" maxlength="300" data-model="ev.reason.cancel" data-fk="cancel" placeholder="เช่น สนามปิดปรับปรุงทั้งเดือน">' + esc(ui.ev.reason.cancel || '') + '</textarea></label>' + evErrLine('cancel-r') +
+      '<label class="check big-check"><input type="checkbox" data-model="evx.cancelAck"' + (ui.evx.cancelAck ? ' checked' : '') + '> ฉันเข้าใจว่ายกเลิกแล้วย้อนกลับไม่ได้</label>' + evErrLine('cancel-a') +
+      '<div class="btn-row">' + btn('ไม่ยกเลิก', 'ev-panel-back', { cls: 'primary' }) + btn('ยกเลิก Season นี้', 'ev-cancel', { cls: 'danger-solid', key: 'evcancel' }) + '</div></section>';
+  }
+  /** 7) เปิดแก้ Season (แอดมิน): เหตุผล + ติ๊ก → หน้าต่างยืนยัน */
+  function evReopenPanel(d) {
+    var e = d.event;
+    var h = evPanelHead('เปิดแก้ Season', 'Season ' + e.seasonNo + ' · ' + e.name, 'warn');
+    if (e.status !== 'finished') return h + '<p class="note">Season นี้ยังไม่ได้ปิด ไม่ต้องเปิดแก้</p>';
+    return h + '<section class="card warn-card" aria-labelledby="ro-t">' + cardHead('ro-t', ICO_WARN, 'เปิดแก้แล้วเกิดอะไรขึ้น') +
+      '<ul class="fx-effects"><li>Season กลับเป็น <b>กำลังแข่งขัน</b> แก้ผล/ตัดสินอันดับได้อีกครั้ง</li><li>รางวัลเดิมยังแสดงจนกว่าผู้จัดจะยืนยันรางวัลชุดใหม่ (ชุดเดิมเก็บเป็นประวัติ)</li><li>เหตุผลถูกบันทึกในประวัติระบบ</li></ul>' +
+      '<label class="field">เหตุผลที่เปิดแก้ (บังคับ)<textarea rows="3" maxlength="300" data-model="ev.reason.reopen" data-fk="reopen" placeholder="เช่น บันทึกผลแมตช์ L04 สลับทีม">' + esc(ui.ev.reason.reopen || '') + '</textarea></label>' + evErrLine('reopen-r') +
+      '<label class="check big-check"><input type="checkbox" data-model="evx.reopenAck"' + (ui.evx.reopenAck ? ' checked' : '') + '> ฉันจะยืนยันรางวัลใหม่หลังแก้เสร็จ</label>' + evErrLine('reopen-a') +
+      '<div class="btn-row">' + btn('ไม่เปิดแก้', 'ev-panel-back', { cls: 'ghost' }) + btn('เปิดแก้ Season', 'ev-reopen', { cls: 'warn-solid', key: 'evreopen' }) + '</div></section>';
+  }
+
+  // ---------- ฟอร์มสร้าง/แก้ Event 3 ขั้น (ร่างเก็บที่เซิร์ฟเวอร์ status:'draft' — ไม่เก็บในเครื่อง) ----------
+  function toLocal(ms) { return ms ? new Date(ms + 7 * 3600000).toISOString().slice(0, 16) : ''; }
+  function fromLocal(v) { if (!v) return null; var t = Date.parse(v + ':00+07:00'); return isNaN(t) ? null : t; }
+  function evfBlank() { return { name: '', regOpen: '', regClose: '', playStart: '', playEnd: '', format: '', legs: '1', cover: '', description: '', rules: '', divisions: [] }; }
+  function evfFromEvent(e) {
+    return { name: e.name || '', regOpen: toLocal(e.regOpenAt), regClose: toLocal(e.regCloseAt), playStart: toLocal(e.playStartAt), playEnd: toLocal(e.playEndAt), format: e.format || '',
+      legs: String(e.legs || 1), cover: e.coverImageUrl || '', description: e.description || '', rules: e.rulesText || '',
+      divisions: e.divisions.map(function (dv) { return { divisionId: dv.divisionId, name: dv.name, capLevel: dv.capLevel, allowedLevels: dv.allowedLevels.slice(), rewardText: dv.rewardText || '', requireCoreOne: !!dv.requireCoreOne }; }) };
+  }
+  function evfPayload() {
+    var f = ui.evf.f;
+    return { eventId: ui.evf.eventId || undefined, expectedVersion: ui.evf.version != null ? ui.evf.version : undefined, name: f.name.trim(), regOpenAt: fromLocal(f.regOpen), regCloseAt: fromLocal(f.regClose),
+      playStartAt: fromLocal(f.playStart), playEndAt: fromLocal(f.playEnd), format: f.format || null, legs: f.format === 'league' ? +f.legs : null, coverImageUrl: f.cover.trim(),
+      description: f.description, rulesText: f.rules,
+      divisions: f.divisions.map(function (dv) { return { divisionId: dv.divisionId, name: dv.name, capLevel: dv.capLevel, allowedLevels: L.LEVELS.filter(function (c) { return dv.allowedLevels.indexOf(c) !== -1; }), rewardText: dv.rewardText, requireCoreOne: !!dv.requireCoreOne }; }) };
+  }
+  /** ตรวจฝั่งหน้าจอ (เซิร์ฟเวอร์ตรวจซ้ำ) — คืน { s1:[...], s2:[...], warn:[...] } */
+  function evfCheck() {
+    var f = ui.evf.f, p = evfPayload(), s1 = [], s2 = [], warn = [];
+    if (!p.name) s1.push('กรอกชื่อ Event');
+    if (!p.regOpenAt || !p.regCloseAt) s1.push('กำหนดวันเวลาเปิดและปิดรับสมัคร'); else if (p.regOpenAt >= p.regCloseAt) s1.push('เวลาเปิดรับสมัครต้องก่อนเวลาปิด');
+    if (!p.playStartAt || !p.playEndAt) s1.push('กำหนดวันเริ่มและสิ้นสุดการแข่งขัน'); else if (p.playStartAt >= p.playEndAt) s1.push('วันเริ่มแข่งต้องก่อนวันสิ้นสุด');
+    if (p.coverImageUrl && !/^https:\/\/\S+$/i.test(p.coverImageUrl)) s1.push('ลิงก์รูปปกต้องขึ้นต้นด้วย https://');
+    if (p.regCloseAt && p.playStartAt && p.regCloseAt > p.playStartAt) warn.push('ช่วงรับสมัครซ้อนช่วงแข่งขัน (ปิดรับ ' + evDT(p.regCloseAt) + ' หลังวันเริ่มแข่ง ' + evDT(p.playStartAt) + ') • สร้างสายจริงได้หลังปิดรับเท่านั้น');
+    if (!f.format) s2.push('เลือกประเภทการแข่งขัน');
+    if (!f.divisions.length) s2.push('เพิ่มรุ่นอย่างน้อย 1 รุ่น');
+    var names = {};
+    f.divisions.forEach(function (dv, i) {
+      var n = String(dv.name || '').trim(), key = n.toLowerCase();
+      if (!n) s2.push('รุ่นที่ ' + (i + 1) + ': ตั้งชื่อรุ่น'); else if (names[key]) s2.push('ชื่อรุ่น "' + n + '" ซ้ำ'); else names[key] = 1;
+      if (!dv.allowedLevels.length) s2.push('รุ่น ' + (n || i + 1) + ': เลือกมือที่รับอย่างน้อย 1 ระดับ');
+    });
+    return { s1: s1, s2: s2, warn: warn };
+  }
+  function evfEnsure(d) {
+    var key = ui.ev.form;
+    if (ui.evf && ui.evf.key === key) return true;
+    if (key === 'new') { ui.evf = { key: 'new', eventId: null, seasonNo: null, version: null, f: evfBlank(), dirty: false, showErr: false }; return true; }
+    var e = d.event && d.event.eventId === key ? d.event : null;
+    if (!e) return false;
+    ui.evf = { key: key, eventId: e.eventId, seasonNo: e.seasonNo, version: e.version, status: e.status, f: evfFromEvent(e), dirty: false, showErr: false };
+    return true;
+  }
+  function evFormPage(d) {
+    var P = d.permissions || {};
+    if (!P.canManageEvent) return stateFrame('forbidden', 'สร้างหรือแก้ Event ได้เฉพาะผู้จัด Event และแอดมิน');
+    if (!evfEnsure(d)) return stateFrame('error', 'ไม่พบร่าง Event นี้ หรือคุณไม่มีสิทธิ์แก้');
+    var F = ui.evf, f = F.f, step = ui.ev.step, chk = evfCheck();
+    var steps = ['รายละเอียด', 'รุ่นและรูปแบบ', 'ตรวจสอบก่อนเผยแพร่'];
+    var h = '<div class="evf-head"><p class="evf-season">' + (F.seasonNo ? 'Season ' + F.seasonNo : 'Season — ระบบกำหนดเลขเมื่อบันทึกร่างครั้งแรก') + (F.status && F.status !== 'draft' ? ' ' + badge('เผยแพร่แล้ว', 'b-ok') : F.eventId ? ' ' + badge('ร่างบนเซิร์ฟเวอร์', 'b-muted') : '') + '</p>' +
+      '<ol class="stepper big" aria-label="ขั้นตอนสร้าง Event">' + steps.map(function (s, i) { return '<li class="' + (i + 1 < step ? 'done' : i + 1 === step ? 'now' : '') + '"' + (i + 1 === step ? ' aria-current="step"' : '') + '>' + esc(s) + '</li>'; }).join('') + '</ol></div>';
+    function errs(list) { return F.showErr && list.length ? '<ul class="note errs" role="alert">' + list.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>' : ''; }
+    if (step === 1) {
+      h += '<section class="card formgrid evf">' + errs(chk.s1) +
+        '<label class="field">ชื่อ Event <span class="req">*</span><input type="text" maxlength="80" data-model="evf.f.name" data-fk="evf-name" value="' + esc(f.name) + '" placeholder="เช่น ศึกชิง…"></label>' +
+        '<fieldset class="fs"><legend>ระยะเวลาลงทะเบียน (เวลาไทย)</legend><div class="row2"><label class="field">เปิดรับ<input type="datetime-local" data-model="evf.f.regOpen" value="' + esc(f.regOpen) + '"></label>' +
+        '<label class="field">ปิดรับ<input type="datetime-local" data-model="evf.f.regClose" value="' + esc(f.regClose) + '"></label></div></fieldset>' +
+        '<fieldset class="fs"><legend>ช่วงแข่งขันของทั้ง Event</legend><div class="row2"><label class="field">เริ่ม<input type="datetime-local" data-model="evf.f.playStart" value="' + esc(f.playStart) + '"></label>' +
+        '<label class="field">สิ้นสุด<input type="datetime-local" data-model="evf.f.playEnd" value="' + esc(f.playEnd) + '"></label></div></fieldset>' +
+        '<label class="field">ลิงก์รูปปก (https:// ไม่บังคับ)<input type="url" inputmode="url" data-model="evf.f.cover" value="' + esc(f.cover) + '" placeholder="https://…"></label>' +
+        '<p class="small muted">รูปโหลดไม่ได้ แบนเนอร์ยังแสดงข้อความและปุ่มได้ตามปกติ</p>' +
+        '<label class="field">คำอธิบาย<textarea rows="3" maxlength="1000" data-model="evf.f.description">' + esc(f.description) + '</textarea></label>' +
+        '<label class="field">กติกาเฉพาะ<textarea rows="3" maxlength="1000" data-model="evf.f.rules">' + esc(f.rules) + '</textarea></label></section>';
+    } else if (step === 2) {
+      h += '<section class="card evf">' + errs(chk.s2) + '<p class="field-l">ประเภทการแข่งขัน (ทั้ง Event)</p><div class="seg big" role="group">' +
+        [['knockout', 'Knockout แพ้คัดออก'], ['league', 'League พบกันหมด']].map(function (x) { return '<button type="button" data-act="evf-set" data-k="format" data-v="' + x[0] + '" aria-pressed="' + (f.format === x[0]) + '">' + x[1] + '</button>'; }).join('') + '</div>' +
+        (f.format === 'league' ? '<label class="field">จำนวนครั้งที่แต่ละสองทีมพบกัน<select data-model="evf.f.legs">' + [1, 2, 3, 4, 5].map(function (n) { return opt(String(n), n + ' ครั้ง (' + n + ' เฟส)', f.legs === String(n)); }).join('') + '</select></label>' : '') +
+        '</section>' + f.divisions.map(function (dv, i) {
+          var base = 'evf.f.divisions.' + i + '.';
+          return '<section class="card evf div-card" aria-label="รุ่นที่ ' + (i + 1) + '"><div class="row between"><b>รุ่นที่ ' + (i + 1) + '</b>' + btn('ลบรุ่น', 'evf-del-div', { cls: 'sm ghost', data: { i: i } }) + '</div>' +
+            '<div class="row2"><label class="field">ชื่อรุ่น<input type="text" maxlength="30" data-model="' + base + 'name" data-fk="evf-dn-' + i + '" value="' + esc(dv.name) + '"></label>' +
+            '<label class="field">เพดานมือ<select data-model="evf.cap.' + i + '">' + L.LEVELS.map(function (c) { return opt(c, c + ' (' + lvVal(c) + ')', dv.capLevel === c); }).join('') + '</select></label></div>' +
+            '<p class="field-l">มือที่รับ (เลือกทีละระดับหรือทั้งกลุ่ม ไม่เติมระดับระหว่างกลางให้เอง)</p><div class="grp-row">' + LV_GROUPS.map(function (g) {
+              var avail = g[1].filter(function (c) { return lvVal(c) <= lvVal(dv.capLevel); }), all = avail.length && avail.every(function (c) { return dv.allowedLevels.indexOf(c) !== -1; });
+              return '<button type="button" class="chip" data-act="evf-grp" data-i="' + i + '" data-g="' + g[0] + '" aria-pressed="' + !!all + '"' + (avail.length ? '' : ' disabled') + '>ทุกมือ ' + g[0] + '</button>';
+            }).join('') + '</div><div class="lvpick">' + L.LEVELS.map(function (c) {
+              var on = dv.allowedLevels.indexOf(c) !== -1, over = lvVal(c) > lvVal(dv.capLevel);
+              return '<button type="button" class="lvb" data-act="evf-lv" data-i="' + i + '" data-l="' + esc(c) + '" aria-pressed="' + on + '"' + (over ? ' disabled title="เกินเพดาน"' : '') + '>' + esc(c) + '</button>';
+            }).join('') + '</div>' +
+            '<label class="field">ข้อความรางวัล (ไม่บังคับ • ไม่ต้องใส่จำนวนเงิน)<input type="text" maxlength="120" data-model="' + base + 'rewardText" value="' + esc(dv.rewardText) + '"></label></section>';
+        }).join('') + '<div class="btn-row">' + btn('+ เพิ่มรุ่น', 'evf-add-div', { cls: '' }) + (f.divisions.length ? '' : btn('เพิ่ม P / S / N (เพดานมาตรฐาน)', 'evf-std-divs', { cls: 'ghost' })) + '</div>';
+    } else {
+      var p = evfPayload(), all = chk.s1.concat(chk.s2);
+      h += '<section class="card evf">' + cardHead('rv-t', 'list', 'สรุปก่อนเผยแพร่') +
+        '<dl class="evb-dl light"><div><dt>ชื่อ</dt><dd>' + esc(p.name || '—') + '</dd></div><div><dt>ประเภท</dt><dd>' + esc(fmtLabel(p)) + '</dd></div>' +
+        '<div><dt>รับสมัคร</dt><dd>' + esc(evRange(p.regOpenAt, p.regCloseAt)) + '</dd></div><div><dt>แข่งขัน</dt><dd>' + esc(evRange(p.playStartAt, p.playEndAt)) + '</dd></div></dl>' +
+        (all.length ? '<ul class="note errs" role="alert">' + all.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>' : '<p class="note ok">ข้อมูลครบ เผยแพร่ได้</p>') +
+        (chk.warn.length ? '<ul class="note warn">' + chk.warn.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>' : '') + '</section>' +
+        p.divisions.map(function (dv, i) {
+          return '<section class="card evf"><b>รุ่น ' + esc(dv.name || '?') + '</b> <span class="small muted">เพดาน ' + esc(dv.capLevel) + '</span>' + lvGrid(dv) + divExamples(dv) +
+            '<label class="check"><input type="checkbox" data-model="evf.core.' + i + '"' + (dv.requireCoreOne ? ' checked' : '') + '> ตัวเลือกเสริม: ต้องมีอย่างน้อย 1 คนอยู่ในกลุ่มมือประจำรุ่น</label>' +
+            '</section>';
+        }).join('');
+    }
+    h += '<div class="evf-foot">' + (step > 1 ? btn('‹ ย้อนกลับ', 'evf-step', { cls: 'ghost', data: { s: step - 1 } }) : btn('ออกจากฟอร์ม', 'evf-exit', { cls: 'ghost' })) +
+      btn(F.eventId ? 'บันทึกร่าง' : 'บันทึกร่าง (รับเลข Season)', 'evf-save', { key: 'evf-save' }) +
+      (step < 3 ? btn('ถัดไป ›', 'evf-step', { cls: 'primary', data: { s: step + 1 } }) : btn('เผยแพร่', 'evf-publish', { cls: 'primary', key: 'evf-save', disabled: !!(chk.s1.length || chk.s2.length) || F.status === 'published' })) + '</div>';
+    return h;
+  }
+  function divExamples(dv) {
+    var al = dv.allowedLevels; if (!al.length) return '';
+    var srt = L.LEVELS.filter(function (c) { return al.indexOf(c) !== -1; }), lines = [];
+    lines.push('<li class="ok-line">✓ ' + esc(srt[0]) + ' คู่ ' + esc(srt[srt.length - 1]) + ' สมัครได้</li>');
+    var above = L.LEVELS.filter(function (c) { return lvVal(c) > lvVal(dv.capLevel); });
+    if (above.length) lines.push('<li>✗ ' + esc(above[above.length - 1]) + ' คู่ ' + esc(srt[srt.length - 1]) + ' สมัครไม่ได้ — ' + esc(above[above.length - 1]) + ' เกินเพดาน ' + esc(dv.capLevel) + ' (ไม่ใช้ค่าเฉลี่ย)</li>');
+    var no = L.LEVELS.filter(function (c) { return al.indexOf(c) === -1 && lvVal(c) <= lvVal(dv.capLevel); });
+    if (no.length) lines.push('<li>✗ ' + esc(no[no.length - 1]) + ' คู่ ' + esc(no[no.length - 1]) + ' สมัครไม่ได้ — ไม่ได้เปิดรับมือ ' + esc(no[no.length - 1]) + '</li>');
+    return '<ul class="examples small">' + lines.join('') + '</ul>';
+  }
+
+  // ---------- เมนูล่าง 5 ช่อง + "เพิ่มเติม" (X10) ----------
+  // R4-B: "ระดับมือ / บทบาท" / "ยืนยันระดับมือ" ย้ายไปหน้าตั้งค่า (เฟืองมุมขวาบน) — ไม่มีทางเข้าซ้ำในเมนูเพิ่มเติม
+  var MORE_ROUTES = ['history', 'matching', 'expenses'];
+  function navHtml5() {
+    var ok = function (r) { return ROUTES[r] && ROUTES[r].roles.indexOf(ui.role) !== -1; };
+    var main = ['home', 'event', 'program', 'table'].filter(ok), more = MORE_ROUTES.filter(ok), inMore = more.indexOf(ui.route) !== -1;
+    function link(r, label) {
+      return '<a href="#/' + r + '"' + (ui.route === r ? ' aria-current="page"' : '') + '><span class="nav-ico">' + icon(ROUTES[r].icon, 'ico') + mrDot(r) + '</span><span>' + esc(label || ROUTES[r].label) + '</span></a>';
+    }
+    var lab = { members: isAdmin() ? 'ระดับมือ / บทบาท' : 'ยืนยันระดับมือ' };
+    return '<nav class="nav nav5" aria-label="เมนูหลัก">' + main.map(function (r) { return link(r); }).join('') +
+      '<button type="button" class="nav-more' + (inMore ? ' cur' : '') + '" data-act="nav-more" aria-expanded="' + ui.moreOpen + '" aria-controls="more-sheet"><span class="nav-ico">' + icon(ICON.dots, 'ico') + (more.indexOf('matching') !== -1 ? mrDot('matching') : '') + '</span><span>เพิ่มเติม</span></button>' +
+      '<div id="more-sheet" class="more-sheet"' + (ui.moreOpen ? '' : ' hidden') + '><p class="more-h">เมนูเพิ่มเติม</p>' + more.map(function (r) { return link(r, lab[r]); }).join('') + '</div>' +
+      (ui.moreOpen ? '<div class="more-back" data-act="nav-more" aria-hidden="true"></div>' : '') + '</nav>';
+  }
+
   function setPath(path, v) {
     var parts = path.split('.'), o = ui;
     for (var i = 0; i < parts.length - 1; i++) { if (o[parts[i]] == null) o[parts[i]] = {}; o = o[parts[i]]; }
@@ -3151,7 +4322,7 @@
     'prefs-open': function (el) { ui.mt.prefsFor = el.getAttribute('data-id'); ui.prefsForm = null; load({ silent: true, cache: true }); },
     'my-prefs': function () { ui.prefsLoadedFor = myId(); ui.prefsForm = null; load({ silent: true, resetPrefs: true, cache: true }); },
     'pref-del': function (el) { var f = ui.prefsForm, k = el.getAttribute('data-kind') === 'like' ? 'likeIds' : 'dislikeIds'; f[k] = f[k].filter(function (x) { return x !== el.getAttribute('data-id'); }); render(); },
-    'prefs-reset': function () { ui.prefsForm = null; if (ui.route === 'table') ui.prefsLoadedFor = null; else ui.mt.prefsFor = ''; render(); },
+    'prefs-reset': function () { ui.prefsForm = null; if (ui.route === 'settings') ui.prefsLoadedFor = null; else ui.mt.prefsFor = ''; render(); },
     'prefs-save': function () {
       var f = ui.prefsForm;
       act('prefs-save', function (a, rid) {
@@ -3523,6 +4694,116 @@
       var lvl = ui.lvPick[id] || (m && m.declaredLevel);
       act('lv:' + id, function (a, rid) { return api.confirmLevel(a, { memberId: id, level: lvl, expectedVersion: v, commandId: rid }); }, 'ยืนยันระดับ ' + lvl + ' ให้ ' + (m ? m.nickname : id));
     },
+    // R4-B (137): รายการรอยืนยันระดับมือ
+    'lv-quick': function (el) {
+      var id = el.getAttribute('data-id'), m = ((ui.page.members && ui.page.members.members) || []).filter(function (x) { return x.memberId === id; })[0];
+      if (m) confirmLevelRow(id, m.declaredLevel);
+    },
+    'lv-edit': function (el) {
+      var id = el.getAttribute('data-id'), m = ((ui.page.members && ui.page.members.members) || []).filter(function (x) { return x.memberId === id; })[0];
+      if (!m) return;
+      ui.lvEdit = { id: id, pick: m.declaredLevel || '' }; render();
+      var c = document.querySelector('#lq-' + id + ' .lvq-chip[aria-pressed="true"]') || document.querySelector('#lq-' + id + ' .lvq-chip'); if (c) c.focus({ preventScroll: true });
+    },
+    'lv-chip': function (el) {
+      if (!ui.lvEdit || ui.lvEdit.id !== el.getAttribute('data-id')) return;
+      ui.lvEdit.pick = el.getAttribute('data-v'); render();
+    },
+    'lv-edit-cancel': function () {
+      var id = ui.lvEdit && ui.lvEdit.id; ui.lvEdit = null; render();
+      var b = id && document.querySelector('#lq-' + id + ' [data-act="lv-edit"]'); if (b) b.focus({ preventScroll: true });
+    },
+    // R4-C: คำขอจัดคู่ (สมาชิก)
+    'mr-open': function () {
+      var d = ui.page.program; if (!d) return;
+      ui.mr = { sid: d.sessionId, A: [myId(), null], B: [null, null], at: 1, q: '', note: '' }; render();
+      var b = document.querySelector('.mr-cand:not([disabled])'); if (b) b.focus({ preventScroll: true });
+    },
+    'mr-cancel': function () { ui.mr = null; render(); var b = document.querySelector('[data-act="mr-open"]'); if (b) b.focus({ preventScroll: true }); },
+    'mr-slot': function (el) {
+      var f = ui.mr, i = +el.getAttribute('data-i'); if (!f) return;
+      var s = f.A.concat(f.B);
+      if (s[i] && s[i] !== myId() && f.at === i) { s[i] = null; f.A = s.slice(0, 2); f.B = s.slice(2); } // แตะช่องที่เลือกอยู่ซ้ำ = เอาชื่อออก
+      f.at = i; render();
+    },
+    'mr-pick': function (el) {
+      var f = ui.mr, id = el.getAttribute('data-id'); if (!f) return;
+      var s = f.A.concat(f.B), cur = s.indexOf(id);
+      if (cur !== -1) { s[cur] = null; f.at = cur; }
+      else {
+        var at = f.at != null && !s[f.at] ? f.at : s.indexOf(null);
+        if (at === -1) at = f.at != null && s[f.at] !== myId() ? f.at : -1;
+        if (at === -1) return;
+        s[at] = id; var nx = s.indexOf(null); f.at = nx === -1 ? at : nx;
+      }
+      f.A = s.slice(0, 2); f.B = s.slice(2); render();
+    },
+    'mr-swap': function () { var f = ui.mr; if (!f) return; var a = f.A; f.A = f.B; f.B = a; var s = f.A.concat(f.B), nx = s.indexOf(null); f.at = nx === -1 ? null : nx; render(); },
+    'mr-clear': function () { var f = ui.mr; if (!f) return; var s = f.A.concat(f.B).map(function (id) { return id === myId() ? id : null; }); f.A = s.slice(0, 2); f.B = s.slice(2); f.at = s.indexOf(null); render(); },
+    'mr-submit': function () {
+      var f = ui.mr; if (!f || f.A.concat(f.B).some(function (x) { return !x; })) return;
+      var payload = { teamA: f.A.slice(), teamB: f.B.slice(), note: (f.note || '').trim() || null };
+      act('mr-submit', function (a, rid) { return api.submitMatchRequest(a, Object.assign({ commandId: rid }, payload)); }, 'ส่งคำขอจัดคู่แล้ว • รอผู้จัดอนุมัติ', function () { ui.mr = null; },
+        function (res) { if (res && (res.code === 'SESSION_CLOSED' || res.code === 'REQUEST_PENDING_EXISTS')) setTimeout(function () { load({ silent: true }); }, 0); return false; });
+    },
+    'mr-withdraw': function (el) {
+      var id = el.getAttribute('data-id'), d = ui.page.program, r = d && (d.myMatchRequests || []).filter(function (x) { return x.requestId === id; })[0];
+      if (!r) return;
+      ask('ถอนคำขอจัดคู่', 'คำขอนี้จะตกทั้งคู่', 'ถอนคำขอ', function () {
+        act('mr-w:' + id, function (a, rid) { return api.withdrawMatchRequest(a, { requestId: id, expectedVersion: r.version, commandId: rid }); }, 'ถอนคำขอแล้ว', null, mrReloadOnClosed);
+      }, 'danger');
+    },
+    // R4-C: ผู้จัดของรอบ อนุมัติ / ไม่อนุมัติ
+    'mra-open': function (el) { ui.mra = { id: el.getAttribute('data-id'), mode: el.getAttribute('data-m'), pos: '', reason: '' }; render(); var x = document.querySelector('#mro-' + ui.mra.id + ' .mr-decide select, #mro-' + ui.mra.id + ' .mr-decide input'); if (x) x.focus({ preventScroll: true }); },
+    'mra-cancel': function () { ui.mra = null; render(); },
+    'mra-ok': function (el) {
+      var id = el.getAttribute('data-id'), d = mtModel(), r = d && (d.matchRequests || []).filter(function (x) { return x.requestId === id; })[0];
+      if (!r || !ui.mra || ui.mra.id !== id) return;
+      var pos = +(ui.mra.pos || d.queue.length + 1);
+      act('mr-o:' + id, function (a, rid) { return api.approveMatchRequest(a, { requestId: id, expectedVersion: r.version, position: pos, expectedQueueVersion: d.queueVersion, commandId: rid }); },
+        function (res) { var x = res.data || {}; return 'อนุมัติแล้ว • เข้าคิวที่ ' + (x.queuePosition || pos) + (x.gameSeq != null ? ' (เกมส์ ' + x.gameSeq + ')' : ''); },
+        function (res) { ui.mra = null; var w = (res.data && res.data.warnings || []).map(function (x) { return x.message; }); if (res.data && res.data.restRoundWarning) w.push(typeof res.data.restRoundWarning === 'string' ? res.data.restRoundWarning : 'มีคนเพิ่งจบเกม'); if (w.length) toast(api.userTerms(w.slice(0, 2).join(' • '))); },
+        mrReloadOnClosed);
+    },
+    'mrr-ok': function (el) {
+      var id = el.getAttribute('data-id'), d = mtModel(), r = d && (d.matchRequests || []).filter(function (x) { return x.requestId === id; })[0];
+      if (!r || !ui.mra || ui.mra.id !== id) return;
+      var reason = (ui.mra.reason || '').trim() || null;
+      act('mr-o:' + id, function (a, rid) { return api.rejectMatchRequest(a, { requestId: id, expectedVersion: r.version, reason: reason, commandId: rid }); }, 'ไม่อนุมัติคำขอแล้ว', function () { ui.mra = null; }, mrReloadOnClosed);
+    },
+    // R4-D (146): แก้ระดับของคนที่ยืนยันแล้ว — ปุ่ม "แสดงรายชื่อ" (QA: เดิมคีย์ซ้ำเป็น 'lvc-edit' ทำให้ปุ่มนี้ไม่มีตัวจัดการ)
+    'lvc-show': function () {
+      ui.lvShowConfirmed = 'loading'; render();
+      var p = load({ silent: true }), done = function () { ui.lvShowConfirmed = true; render(); };
+      if (p && typeof p.then === 'function') p.then(done, done); else done();
+    },
+    'lvc-edit': function (el) {
+      var id = el.getAttribute('data-id'), m = ((ui.page.members && ui.page.members.confirmed) || []).filter(function (x) { return x.memberId === id; })[0];
+      if (!m) return;
+      ui.lvEdit = { id: id, pick: m.verifiedLevel || '', confirmed: true }; render();
+      var c = document.querySelector('#lc-' + id + ' .lvq-chip[aria-pressed="true"]') || document.querySelector('#lc-' + id + ' .lvq-chip'); if (c) c.focus({ preventScroll: true });
+    },
+    'lvc-cancel': function () {
+      var id = ui.lvEdit && ui.lvEdit.id; ui.lvEdit = null; render();
+      var b = id && document.querySelector('#lc-' + id + ' [data-act="lvc-edit"]'); if (b) b.focus({ preventScroll: true });
+    },
+    'lvc-ok': function (el) {
+      var e = ui.lvEdit, id = el.getAttribute('data-id');
+      var m = ((ui.page.members && ui.page.members.confirmed) || []).filter(function (x) { return x.memberId === id; })[0];
+      if (!e || !e.confirmed || e.id !== id || !e.pick || !m || e.pick === m.verifiedLevel) return;
+      var level = e.pick;
+      act('lvc:' + id, function (a, rid) { return api.confirmLevel(a, { memberId: id, level: level, expectedVersion: m.version, commandId: rid }); },
+        'เปลี่ยนระดับ ' + m.nickname + ' เป็น ' + level, function () { if (ui.lvEdit && ui.lvEdit.id === id) ui.lvEdit = null; },
+        function (res) { if (res && res.code === 'MEMBER_NOT_FOUND') setTimeout(function () { load({ silent: true }); }, 0); return false; });
+    },
+    'lv-edit-ok': function (el) { var e = ui.lvEdit; if (e && e.id === el.getAttribute('data-id') && e.pick) confirmLevelRow(e.id, e.pick); },
+    // R4-B (136): แก้ชื่อ/เบอร์ของตนเอง
+    'prof-save': function () { saveProfile(false); },
+    'prof-dup-ok': function () {
+      var f = ui.prof; if (!f || !f.dup || normNick(f.nickname) !== f.dup.name) { if (f) f.dup = null; render(); return; }
+      saveProfile(true);
+    },
+    'prof-reset': function () { var f = ui.prof; if (!f) return; f.nickname = f.base.nickname; f.phone = f.base.phone; f.errors = {}; f.dup = null; render(); },
     // R3-Z: ชื่อเล่นซ้ำ → ผู้ใช้กด "ใช้ชื่อนี้ต่อ" = ส่งฟอร์มเดิม + confirmDuplicateName:true (ผูกกับชื่อที่เตือนเท่านั้น)
     'register-dup-ok': function () {
       if (!ui.reg.dup || normNick(ui.reg.nickname) !== ui.reg.dup.name) { ui.reg.dup = null; render(); return; }
@@ -3560,6 +4841,281 @@
   };
   // คำสั่งที่เซิร์ฟเวอร์ตอบ LINEUP_INVALID / ต้องการเหตุผล → แสดง reasonsOrganizer ในแถบแจ้ง (showError) แล้วให้ผู้จัดแก้เอง
 
+  // ---------- R4 ปุ่มของ Home / ประลองยุทธ (คำสั่งผ่าน act: กันกดซ้ำ + commandId เดิมตอนลองใหม่) ----------
+  function evId() { var d = ui.page.event; return d && d.event ? d.event.eventId : ''; }
+  function evCmd(key, name, payload, okText, after) {
+    return act(key, function (a, rid) { var p = Object.assign({}, payload, { commandId: rid }); return evApi.cmd(name, a, p); }, okText, after);
+  }
+  /** แชท 22: ข้อความเตือนใต้ช่อง (ยังไม่ส่งคำสั่ง) + โฟกัสช่องที่ต้องแก้ */
+  function evFieldErr(k, msg, sel) {
+    ui.evx.err = {}; ui.evx.err[k] = msg; render();
+    var x = sel && document.querySelector(sel); if (x) { x.focus({ preventScroll: true }); x.scrollIntoView({ block: 'center' }); }
+  }
+  /** ออกจากหน้าตรวจทานหลังทำสำเร็จ — แทนที่ประวัติ (กดย้อนกลับไม่วนกลับมาหน้ายืนยันเดิม) */
+  function evReplace(o) {
+    var q = []; Object.keys(o || {}).forEach(function (k) { if (o[k]) q.push(k + '=' + encodeURIComponent(o[k])); });
+    location.replace('#/event' + (q.length ? '?' + q.join('&') : ''));
+  }
+  function annDateMs(v, end) { return v ? Date.parse(v + (end ? 'T23:59:00+07:00' : 'T00:00:00+07:00')) : null; }
+  function annDateStr(ms) { return ms ? new Date(ms + 7 * 3600000).toISOString().slice(0, 10) : ''; }
+  Object.assign(H, {
+    'nav-more': function () {
+      ui.moreOpen = !ui.moreOpen; render();
+      var f = ui.moreOpen ? document.querySelector('#more-sheet a') : document.querySelector('[data-act="nav-more"].nav-more'); if (f) f.focus();
+    },
+    'ev-nav': function (el) { go(el.getAttribute('data-r')); },
+    'ev-go': function (el) {
+      var o = {};
+      ['season', 'tab', 'div', 'form', 'step', 'panel'].forEach(function (k) { var v = el.getAttribute('data-' + k); if (v != null) o[k] = v; });
+      if (o.form != null) { ui.evf = null; ui.annf = null; }
+      go('event', o);
+    },
+    'ev-tab': function (el) { evGo({ tab: el.getAttribute('data-v') }); },
+    'ev-div': function (el) { evGo({ div: el.getAttribute('data-v') }); },
+    'ev-mine': function () { ui.ev.mine = !ui.ev.mine; render(); },
+    'ev-phase': function (el) { ui.ev.phase = el.getAttribute('data-v'); render(); },
+    'ev-lstat': function (el) { ui.ev.lstat = el.getAttribute('data-v'); render(); },
+    'ev-apply-div': function (el) {
+      ui.ev.apply = { divisionId: el.getAttribute('data-d'), partnerId: '', q: '', review: false }; render();
+      var q = document.querySelector('[data-model="ev.apply.q"]'); if (q) q.focus();
+    },
+    'ev-apply-cancel': function () { ui.ev.apply = null; render(); },
+    'ev-pick': function (el) { if (!ui.ev.apply) return; ui.ev.apply.partnerId = el.getAttribute('data-m'); ui.ev.apply.review = true; render(); var b = document.querySelector('[data-act="ev-apply"]'); if (b) b.focus(); },
+    'ev-apply-back': function () { if (ui.ev.apply) { ui.ev.apply.review = false; ui.ev.apply.partnerId = ''; } render(); },
+    'ev-apply': function () {
+      var ap = ui.ev.apply; if (!ap || !ap.partnerId) return;
+      evCmd('ev-apply', 'applyTeam', { eventId: evId(), divisionId: ap.divisionId, partnerId: ap.partnerId }, 'ส่งคำเชิญแล้ว • รอคู่หูยืนยันในแอป', function () { ui.ev.apply = null; });
+    },
+    'ev-respond': function (el) {
+      var id = el.getAttribute('data-e'), yes = el.getAttribute('data-v') === '1';
+      var run = function () { evCmd('evinv:' + id, 'respondInvite', { entryId: id, accept: yes }, yes ? 'เข้าร่วมทีมแล้ว • รอผู้จัดอนุมัติ' : 'ปฏิเสธคำเชิญแล้ว'); };
+      if (yes) run(); else ask('ปฏิเสธคำเชิญ', 'ปฏิเสธคำเชิญจาก ' + (el.getAttribute('data-n') || 'ผู้ชวน') + ' ? ระบบจะแจ้งผู้ชวนในแอปและคืนสิทธิ์ให้สมัครใหม่', 'ปฏิเสธ', run, 'danger');
+    },
+    'ev-withdraw': function (el) {
+      var id = el.getAttribute('data-e');
+      ask('ถอนคำเชิญ', 'ถอนคำเชิญนี้ก่อนคู่หูตอบ? สมัครใหม่ได้ในช่วงรับสมัคร', 'ถอนคำเชิญ', function () { evCmd('evme:' + id, 'withdrawInvite', { entryId: id }, 'ถอนคำเชิญแล้ว'); }, 'danger');
+    },
+    'ev-copy': function (el) {
+      var ref = el.getAttribute('data-r'); if (!ref) return;
+      // ลิงก์ส่วนตัว: เซิร์ฟเวอร์ตรวจว่าผู้เปิด = ผู้ถูกชวนทุกครั้ง (หน้าเว็บจริงใช้ลิงก์ LIFF + liff.state — งานของ line-integration)
+      // หน้าเว็บจริง: ลิงก์ LIFF (liff.line.me/<LIFF ID>?page=event&inv=…) จาก live-boot — ไม่มี LIFF ID = แจ้งผู้ใช้ ไม่สร้างลิงก์เอง
+      var url = LIVE ? (typeof HOST.buildInviteUrl === 'function' ? HOST.buildInviteUrl(ref) : null) : location.href.split('#')[0] + '#/event?inv=' + encodeURIComponent(ref);
+      if (!url) { toast('สร้างลิงก์คำเชิญไม่ได้ในหน้านี้ • ให้คู่หูเปิดแอปแล้วดูกล่อง "รอฉันตอบรับ" ที่หน้า Home'); return; }
+      var done = function () { toast('คัดลอกลิงก์แล้ว • ส่งให้คู่หูทางแชทส่วนตัว (ห้ามโพสต์ในกลุ่ม)'); };
+      try { if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(url).then(done, function () { toast('คัดลอกไม่ได้ • ลิงก์: ' + url); }); return; } } catch (e) { /* ignore */ }
+      toast('ลิงก์คำเชิญ: ' + url);
+    },
+    'ev-decide': function (el) {
+      var id = el.getAttribute('data-e'), yes = el.getAttribute('data-v') === '1', reason = String(ui.ev.reason[id] || '').trim();
+      if (!yes && !reason) { ui.banner = { kind: 'invalid', tag: 'ยังไม่ได้บันทึก', message: 'ใส่เหตุผลที่ไม่อนุมัติก่อน (ส่งถึงทั้งคู่เท่านั้น)' }; render(); return; }
+      evCmd('evdec:' + id, 'decideEntry', { entryId: id, approve: yes, reason: reason }, yes ? 'อนุมัติทีมแล้ว • ขึ้นในรายชื่อผู้เข้าแข่งขัน' : 'ไม่อนุมัติแล้ว • แจ้งทั้งคู่พร้อมเหตุผล', function () { delete ui.ev.reason[id]; });
+    },
+    'ev-start': function (el) {
+      var dv = el.getAttribute('data-d');
+      ask('เริ่มการแข่งขัน', 'ระบบจะสำเนารายชื่อทีมและระดับมือ ณ ตอนนี้ แล้วสร้างร่างสาย/ตารางให้ตรวจก่อนประกาศ (กดซ้ำ = เปิดร่างเดิม ไม่สุ่มใหม่)', 'เริ่ม', function () {
+        evCmd('evst:' + dv, 'startDivision', { eventId: evId(), divisionId: dv }, 'สร้างร่างแล้ว • ตรวจและสลับตำแหน่งได้ก่อนยืนยัน');
+      });
+    },
+    'ev-slot': function (el) {
+      var dv = el.getAttribute('data-d'), i = +el.getAttribute('data-i'), pk = ui.ev.swapPick;
+      if (!pk || pk.d !== dv) { ui.ev.swapPick = { d: dv, i: i }; render(); var b = document.querySelector('[data-act="ev-slot"][data-i="' + i + '"]'); if (b) b.focus(); return; }
+      if (pk.i === i) { ui.ev.swapPick = null; render(); return; }
+      ui.ev.swapPick = null;
+      evCmd('evswap', 'swapBracketSlots', { eventId: evId(), divisionId: dv, a: pk.i, b: i }, 'สลับช่อง ' + (pk.i + 1) + ' กับ ' + (i + 1) + ' แล้ว', function () { (ui.ev.undo[dv] = ui.ev.undo[dv] || []).push([pk.i, i]); });
+    },
+    'ev-undo': function (el) {
+      var dv = el.getAttribute('data-d'), st = ui.ev.undo[dv] || [], last = st[st.length - 1]; if (!last) return;
+      evCmd('evswap', 'swapBracketSlots', { eventId: evId(), divisionId: dv, a: last[0], b: last[1] }, 'ย้อนการสลับล่าสุดแล้ว', function () { st.pop(); });
+    },
+    'ev-confirm': function (el) {
+      var dvId = el.getAttribute('data-d'), d = ui.page.event, slots = d.admin.draftSlots[dvId] || [], T = evTeams(d), txt = [];
+      if (d.event.format === 'knockout') {
+        var B = 1; while (B < slots.length) B *= 2;
+        for (var i = 0; i < B; i += 2) {
+          var a = slots[i] ? teamText(T[slots[i]].players) : 'BYE', b = slots[i + 1] ? teamText(T[slots[i + 1]].players) : 'BYE';
+          txt.push('คู่ ' + (i / 2 + 1) + ': ' + (b === 'BYE' || a === 'BYE' ? (a === 'BYE' ? b : a) + ' ได้ BYE' : a + ' พบ ' + b));
+        }
+      } else txt.push(slots.length + ' ทีม พบกันหมด ' + (d.event.legs || 1) + ' เฟส');
+      ask('ยืนยันสายการแข่งขัน', txt.join(' • ') + ' • ยืนยันแล้วล็อกตำแหน่งและประกาศให้สมาชิกเห็น', 'ยืนยันสาย', function () {
+        evCmd('evconf:' + dvId, 'confirmSchedule', { eventId: evId(), divisionId: dvId }, 'ยืนยันสายแล้ว • สมาชิกเห็นตารางแล้ว', function () { delete ui.ev.undo[dvId]; });
+      });
+    },
+    'ev-send': function (el) { var f = el.getAttribute('data-f'); evCmd('evfx:' + f, 'sendFixtureToProgram', { fixtureId: f }, 'ส่งเข้าคิว Program แล้ว (ใช้ 1 ช่องคิว)'); },
+    'ev-return': function (el) {
+      var f = el.getAttribute('data-f');
+      ask('คืนแมตช์ ' + (el.getAttribute('data-c') || ''), 'คืนแมตช์ไปหน้าตาราง ไม่มีผลชนะ/แพ้ ไม่เปลี่ยนทีม และคืนช่องคิว', 'คืนแมตช์', function () { evCmd('evfx:' + f, 'returnFixture', { fixtureId: f }, 'คืนแมตช์แล้ว'); });
+    },
+    // ---------- แชท 22: งานผู้จัดช่วงท้าย Season ----------
+    'ev-panel-back': function () { evGo({}); },
+    'ev-close': function () {
+      var d = ui.page.event, e = d && d.event; if (!e) return;
+      if (evCloseBlockers(d).length) return;
+      if (!ui.evx.closeAck) { evFieldErr('close', 'ติ๊กยืนยันว่าตรวจรายชื่อผู้ได้รางวัลแล้วก่อน', '[data-model="evx.closeAck"]'); return; }
+      var pv = (d.admin && d.admin.rewardPreview) || [], nd = {}; pv.forEach(function (r) { nd[r.divisionId] = 1; });
+      ask('ยืนยันรางวัลและปิด Season ' + e.seasonNo, 'ประกาศรางวัล ' + Object.keys(nd).length + ' รุ่น (' + pv.length + ' ทีม) ให้สมาชิกเห็นทันที • ผลทุกแมตช์ถูกล็อก • เปิดแก้ได้เฉพาะแอดมินพร้อมเหตุผล', 'ยืนยันและปิด Season', function () {
+        evCmd('evclose', 'publishRewardsAndClose', { eventId: e.eventId, expectedVersion: e.version }, 'ประกาศรางวัลและปิด Season ' + e.seasonNo + ' แล้ว', function () {
+          ui.evx.celebrate = e.eventId; ui.evx.closeAck = false; evReplace({ season: e.eventId, tab: 'reward' });
+        });
+      }, 'gold-solid');
+    },
+    'ev-cancel': function () {
+      var d = ui.page.event, e = d && d.event; if (!e) return;
+      var reason = String(ui.ev.reason.cancel || '').trim();
+      ui.evx.err = {};
+      if (!reason) { evFieldErr('cancel-r', 'ใส่เหตุผลที่ยกเลิกก่อน (สมาชิกจะเห็นข้อความนี้)', '[data-model="ev.reason.cancel"]'); return; }
+      if (!ui.evx.cancelAck) { evFieldErr('cancel-a', 'ติ๊กยืนยันว่าเข้าใจว่ายกเลิกแล้วย้อนกลับไม่ได้', '[data-model="evx.cancelAck"]'); return; }
+      ask('ยืนยันอีกครั้ง: ยกเลิก Season ' + e.seasonNo, '"' + e.name + '" จะถูกยกเลิกทันที • เหตุผล: ' + reason + ' • ย้อนกลับไม่ได้', 'ยกเลิก Season', function () {
+        evCmd('evcancel', 'cancelEvent', { eventId: e.eventId, expectedVersion: e.version, reason: reason }, 'ยกเลิก Season ' + e.seasonNo + ' แล้ว', function () {
+          delete ui.ev.reason.cancel; ui.evx.cancelAck = false; evReplace({ season: e.eventId, tab: 'register' });
+        });
+      }, 'danger-solid');
+    },
+    'ev-reopen': function () {
+      var d = ui.page.event, e = d && d.event; if (!e) return;
+      var reason = String(ui.ev.reason.reopen || '').trim();
+      ui.evx.err = {};
+      if (!reason) { evFieldErr('reopen-r', 'ใส่เหตุผลที่เปิดแก้ก่อน', '[data-model="ev.reason.reopen"]'); return; }
+      if (!ui.evx.reopenAck) { evFieldErr('reopen-a', 'ติ๊กยืนยันก่อน', '[data-model="evx.reopenAck"]'); return; }
+      ask('เปิดแก้ Season ' + e.seasonNo, 'Season กลับเป็นกำลังแข่งขัน • เหตุผล: ' + reason, 'เปิดแก้', function () {
+        evCmd('evreopen', 'reopenSeason', { eventId: e.eventId, expectedVersion: e.version, reason: reason }, 'เปิดแก้ Season ' + e.seasonNo + ' แล้ว • แก้เสร็จแล้วอย่าลืมยืนยันรางวัลใหม่', function () {
+          delete ui.ev.reason.reopen; ui.evx.reopenAck = false; evReplace({ season: e.eventId, tab: 'standings' });
+        });
+      }, 'warn-solid');
+    },
+    'ev-decider': function (el) {
+      var dv = el.getAttribute('data-d');
+      ask('สร้างเกมตัดสิน รุ่น ' + (el.getAttribute('data-n') || ''), 'สร้างเกมตัดสินสำหรับทีมที่คะแนนเท่ากัน (ไม่มีผลเสมอ) • ผู้จัดของรอบส่งเข้า Program ได้ที่แท็บตาราง • กดซ้ำไม่สร้างซ้ำ', 'สร้างเกมตัดสิน', function () {
+        evCmd('evdc:' + dv, 'createDecider', { divisionId: dv }, function (r) {
+          var c = (r.data && r.data.created) || [];
+          return 'สร้างเกมตัดสิน' + (c.length ? ' ' + c.map(function (x) { return x.matchCode; }).join(', ') : '') + ' แล้ว • ส่งเข้า Program ได้ที่แท็บตาราง';
+        });
+      });
+    },
+    'ev-ms-move': function (el) {
+      var k = el.getAttribute('data-k'), i = +el.getAttribute('data-i'), dir = +el.getAttribute('data-v'), o = ui.evx.ms[k]; if (!o) return;
+      var j = i + dir; if (j < 0 || j >= o.length) return;
+      var t = o[i]; o[i] = o[j]; o[j] = t; render();
+      var b = document.querySelector('[data-act="ev-ms-move"][data-k="' + k + '"][data-i="' + j + '"][data-v="' + dir + '"]:not([disabled])') || document.querySelector('[data-act="ev-ms-move"][data-k="' + k + '"][data-i="' + j + '"]:not([disabled])');
+      if (b) b.focus({ preventScroll: true });
+    },
+    'ev-ms-save': function (el) {
+      var k = el.getAttribute('data-k'), dv = el.getAttribute('data-d'), d = ui.page.event, o = (ui.evx.ms[k] || []).slice(), rk = 'ms:' + k;
+      var reason = String(ui.ev.reason[rk] || '').trim();
+      ui.evx.err = {};
+      if (!reason) { evFieldErr(rk, 'ใส่เหตุผลก่อนบันทึกอันดับ', '[data-model="ev.reason.' + rk + '"]'); return; }
+      var iss = ((d.admin && d.admin.issues) || []).filter(function (x) { return x.kind === 'organizer_decision' && x.divisionId === dv; })[0];
+      var g = iss && iss.groups[+el.getAttribute('data-g')], p0 = g ? g.positions[0] : 1;
+      ask('บันทึกอันดับ รุ่น ' + evDivName(d, dv), o.map(function (id, i) { return 'อันดับ ' + (p0 + i) + ': ' + evTeamTxt(d, id); }).join(' • ') + ' • เหตุผล: ' + reason, 'บันทึกอันดับ', function () {
+        evCmd('evms:' + k, 'setManualStanding', { divisionId: dv, order: o, reason: reason }, 'บันทึกอันดับแล้ว • สมาชิกเห็นป้าย "ผู้จัดตัดสิน"', function () { delete ui.ev.reason[rk]; delete ui.evx.ms[k]; });
+      });
+    },
+    'ev-review': function (el) {
+      var f = el.getAttribute('data-f'), v = el.getAttribute('data-v'), rk = 'rv:' + f, reason = String(ui.ev.reason[rk] || '').trim();
+      ui.evx.err = {};
+      if (!reason) { evFieldErr(rk, 'ใส่เหตุผลก่อน', '[data-model="ev.reason.' + rk + '"]'); return; }
+      var keep = v === 'keep';
+      ask((keep ? 'ใช้ผลเดิม' : 'แข่งใหม่') + ' แมตช์ ' + (el.getAttribute('data-c') || ''), keep ? 'ยืนยันว่าทีมไม่เปลี่ยน ผลเดิมยังใช้ได้ • เหตุผล: ' + reason
+        : 'แมตช์กลับไปรอส่งเข้า Program ด้วยทีมตามสายล่าสุด (เกมเดิมยังอยู่ในประวัติก๊วน) • เหตุผล: ' + reason, keep ? 'ใช้ผลเดิม' : 'แข่งใหม่', function () {
+        evCmd('evrv:' + f, 'resolveFixtureReview', { fixtureId: f, decision: v, reason: reason }, keep ? 'ใช้ผลเดิมแล้ว' : 'แมตช์กลับไปรอแข่งใหม่แล้ว', function () { delete ui.ev.reason[rk]; });
+      });
+    },
+    'ev-wd-open': function (el) {
+      var id = el.getAttribute('data-e'); ui.evx.wd = id; ui.evx.err = {}; render();
+      var i = document.querySelector('[data-model="ev.reason.wd:' + id + '"]'); if (i) i.focus();
+    },
+    'ev-wd-close': function () { ui.evx.wd = ''; ui.evx.err = {}; render(); },
+    'ev-wd': function (el) {
+      var id = el.getAttribute('data-e'), rk = 'wd:' + id, reason = String(ui.ev.reason[rk] || '').trim(), d = ui.page.event;
+      ui.evx.err = {};
+      if (!reason) { evFieldErr(rk, 'ใส่เหตุผลก่อนถอนทีม', '[data-model="ev.reason.' + rk + '"]'); return; }
+      var ko = d.event.format === 'knockout', name = evTeamTxt(d, id);
+      ask('ยืนยันถอนทีม', name + ' • ' + (ko ? 'คู่แข่งในแมตช์ถัดไปชนะผ่านทันที' : 'แมตช์ที่เหลือถูกยกเลิกและผลทุกเกมของทีมถูกตัดออกจากตาราง') + ' • ย้อนกลับเองไม่ได้ • เหตุผล: ' + reason, 'ถอนทีม', function () {
+        evCmd('evwd:' + id, 'resolveEntryIssue', { entryId: id, reason: reason }, 'ถอนทีมแล้ว • ' + (ko ? 'คู่แข่งชนะผ่าน' : 'ตารางคะแนนอัปเดตแล้ว'), function () { delete ui.ev.reason[rk]; ui.evx.wd = ''; });
+      }, 'danger-solid');
+    },
+    // ฟอร์ม Event
+    'evf-step': function (el) {
+      var to = +el.getAttribute('data-s'), F = ui.evf; if (!F) return;
+      if (to > ui.ev.step) { var c = evfCheck(), bad = ui.ev.step === 1 ? c.s1 : c.s2; if (bad.length) { F.showErr = true; render(); var x = document.querySelector('.errs'); if (x) x.scrollIntoView({ block: 'center' }); return; } }
+      F.showErr = false; evGo({ form: ui.ev.form, step: to, season: F.eventId || '' });
+    },
+    'evf-set': function (el) { if (!ui.evf) return; ui.evf.f[el.getAttribute('data-k')] = el.getAttribute('data-v'); ui.evf.dirty = true; render(); },
+    'evf-lv': function (el) {
+      var dv = ui.evf.f.divisions[+el.getAttribute('data-i')], c = el.getAttribute('data-l'), k = dv.allowedLevels.indexOf(c);
+      if (k === -1) dv.allowedLevels.push(c); else dv.allowedLevels.splice(k, 1);
+      ui.evf.dirty = true; render();
+    },
+    'evf-grp': function (el) {
+      var dv = ui.evf.f.divisions[+el.getAttribute('data-i')], g = LV_GROUPS.filter(function (x) { return x[0] === el.getAttribute('data-g'); })[0][1];
+      var avail = g.filter(function (c) { return lvVal(c) <= lvVal(dv.capLevel); }), all = avail.every(function (c) { return dv.allowedLevels.indexOf(c) !== -1; });
+      dv.allowedLevels = dv.allowedLevels.filter(function (c) { return g.indexOf(c) === -1; });
+      if (!all) dv.allowedLevels = dv.allowedLevels.concat(avail);
+      ui.evf.dirty = true; render();
+    },
+    'evf-add-div': function () { ui.evf.f.divisions.push({ name: '', capLevel: 'P+', allowedLevels: [], rewardText: '', requireCoreOne: false }); ui.evf.dirty = true; render(); },
+    'evf-std-divs': function () {
+      ui.evf.f.divisions = [['P', 'P+'], ['S', 'S+'], ['N', 'N+']].map(function (x) { return { name: x[0], capLevel: x[1], allowedLevels: [], rewardText: '', requireCoreOne: false }; });
+      ui.evf.dirty = true; render();
+    },
+    'evf-del-div': function (el) {
+      var i = +el.getAttribute('data-i'), dv = ui.evf.f.divisions[i];
+      ask('ลบรุ่น', 'ลบรุ่น ' + (dv.name || 'ที่ ' + (i + 1)) + ' ออกจากร่าง? (มีผลเมื่อบันทึกร่าง)', 'ลบรุ่น', function () { ui.evf.f.divisions.splice(i, 1); ui.evf.dirty = true; render(); }, 'danger');
+    },
+    'evf-save': function () {
+      var F = ui.evf; if (!F) return;
+      act('evf-save', function (a, rid) { return evApi.cmd('saveEventDraft', a, Object.assign(evfPayload(), { commandId: rid })); },
+        function (r) { return 'บันทึกร่าง Season ' + r.data.seasonNo + ' แล้ว (เก็บที่เซิร์ฟเวอร์)'; },
+        function (r) {
+          F.eventId = r.data.eventId; F.seasonNo = r.data.seasonNo; F.version = r.data.version; F.dirty = false; F.key = r.data.eventId;
+          ui.ev.form = r.data.eventId; ui.ev.season = r.data.eventId;
+          try { history.replaceState(history.state, '', '#/event?season=' + encodeURIComponent(r.data.eventId) + '&form=' + encodeURIComponent(r.data.eventId) + '&step=' + ui.ev.step); } catch (e) { /* ignore */ }
+        });
+    },
+    'evf-publish': function () {
+      var F = ui.evf; if (!F) return;
+      ask('เผยแพร่ Event', 'สมาชิกจะเห็น Season นี้และสมัครได้ตามเวลาที่ตั้ง (ตรวจเวลาเปิด/ปิดอีกครั้ง)', 'เผยแพร่', function () {
+        act('evf-save', function (a, rid) {
+          return evApi.cmd('saveEventDraft', a, Object.assign(evfPayload(), { commandId: rid + '-s' })).then(function (r) {
+            if (!r || !r.ok) return r;
+            F.eventId = r.data.eventId; F.seasonNo = r.data.seasonNo; F.version = r.data.version;
+            return evApi.cmd('publishEvent', a, { eventId: r.data.eventId, expectedVersion: r.data.version, commandId: rid });
+          });
+        }, function () { return 'เผยแพร่ Season ' + F.seasonNo + ' แล้ว'; }, function () { var id = F.eventId; ui.evf = null; go('event', { season: id, tab: 'register' }); });
+      });
+    },
+    'evf-exit': function () {
+      var F = ui.evf, leave = function () { var id = F && F.eventId; ui.evf = null; go('event', { season: id || '' }); };
+      if (F && F.dirty) ask('ออกจากฟอร์ม', 'ข้อมูลที่ยังไม่ได้กด "บันทึกร่าง" จะหายไป', 'ออก', leave, 'danger'); else leave();
+    },
+    // ประกาศ
+    'ann-new': function () { ui.annf = { id: null, title: '', body: '', img: '', from: annDateStr(Date.now()), until: '', pinned: false }; render(); var t = document.querySelector('[data-model="annf.title"]'); if (t) t.focus(); },
+    'ann-edit': function (el) {
+      var id = el.getAttribute('data-id'), a = ((ui.page.home && ui.page.home.organizer) || { announcements: [] }).announcements.filter(function (x) { return x.announcementId === id; })[0]; if (!a) return;
+      ui.annf = { id: id, title: a.title, body: a.body, img: a.imageUrl || '', from: annDateStr(a.showFrom), until: annDateStr(a.showUntil), pinned: a.pinned, bodyUnknown: a.bodyKnown === false }; render();
+    },
+    'ann-cancel': function () { ui.annf = null; render(); },
+    'ann-save': function (el) {
+      var f = ui.annf, pub = el.getAttribute('data-pub') === '1'; if (!f) return;
+      if (f.img && !/^https:\/\/\S+$/i.test(String(f.img).trim())) { ui.banner = { kind: 'invalid', tag: 'ยังไม่ได้บันทึก', message: 'ลิงก์รูปต้องขึ้นต้นด้วย https://' }; render(); return; }
+      evCmd('ann-save', 'saveAnnouncement', { announcementId: f.id, title: f.title, body: f.body, imageUrl: f.img ? String(f.img).trim() : '', pinned: f.pinned, showFrom: annDateMs(f.from), showUntil: annDateMs(f.until, true), publish: pub },
+        pub ? 'เผยแพร่ประกาศแล้ว' : 'บันทึกร่างประกาศแล้ว', function () { ui.annf = null; });
+    },
+    'ann-set': function (el) {
+      var id = el.getAttribute('data-id'), w = el.getAttribute('data-a');
+      var p = { announcementId: id };
+      if (w === 'pin') p.pinned = true; else if (w === 'unpin') p.pinned = false; else if (w === 'up') p.move = -1; else if (w === 'down') p.move = 1; else if (w === 'hide') p.status = 'hidden'; else if (w === 'publish') p.status = 'published';
+      evCmd('ann:' + id, 'setAnnouncementStatus', p, { pin: 'ปักหมุดแล้ว', unpin: 'เลิกปักหมุดแล้ว', up: 'เลื่อนขึ้นแล้ว', down: 'เลื่อนลงแล้ว', hide: 'ซ่อนประกาศแล้ว (ไม่ลบ)', publish: 'เผยแพร่ประกาศแล้ว' }[w]);
+    }
+  });
+  // R4: รูปปกโหลดไม่ได้ → ซ่อนรูป คงข้อความ/ปุ่มของแบนเนอร์ และไม่โหลดซ้ำในหน้านี้
+  document.addEventListener('error', function (e) {
+    var t = e.target;
+    if (!t || t.tagName !== 'IMG' || !t.classList.contains('ev-cover')) return;
+    ui.ev.imgFail[t.getAttribute('src')] = true;
+    var c = t.closest('.evb-cover'); if (c) c.classList.add('no-img');
+    t.remove();
+  }, true);
+
   document.addEventListener('click', function (e) {
     var el = e.target.closest('[data-act]');
     // แตะนอกเมนู ⋮ = ปิดเมนู
@@ -3583,6 +5139,16 @@
     }
     if (!model) return;
     var v = el.value;
+    // R4: Home / ประลองยุทธ / ฟอร์ม Event / ประกาศ
+    if (model === 'evSeason') { ui.evf = null; go('event', { season: v, tab: ui.ev.tab }); return; }
+    if (model === 'evBanner') { evCmd('ev-banner', 'setHomeBanner', { eventId: v || null }, v ? 'เปลี่ยนแบนเนอร์ Home แล้ว' : 'ซ่อนแบนเนอร์ Home แล้ว'); return; }
+    if (model.indexOf('evf.cap.') === 0 && ui.evf) { var cdv = ui.evf.f.divisions[+model.slice(8)]; cdv.capLevel = v; cdv.allowedLevels = cdv.allowedLevels.filter(function (c) { return lvVal(c) <= lvVal(v); }); ui.evf.dirty = true; render(); return; }
+    if (model.indexOf('evf.core.') === 0 && ui.evf) { ui.evf.f.divisions[+model.slice(9)].requireCoreOne = el.checked; ui.evf.dirty = true; render(); return; }
+    if (model.indexOf('evf.f.') === 0 && ui.evf) { setPath(model, v); ui.evf.dirty = true; if (el.tagName === 'SELECT' || el.type === 'datetime-local') render(); return; }
+    if (model === 'annf.pinned' && ui.annf) { ui.annf.pinned = el.checked; render(); return; }
+    if (model.indexOf('annf.') === 0 && ui.annf) { setPath(model, v); render(); return; }
+    if (model.indexOf('ev.reason.') === 0) { ui.ev.reason[model.slice(10)] = v; return; }
+    if (model.indexOf('evx.') === 0) { setPath(model, el.type === 'checkbox' ? el.checked : v); ui.evx.err = {}; render(); return; }
     if (model === 'role') { ui.role = v; saveUi(); ui.page = {}; ui.mt.prefsFor = ''; ui.prefsForm = null; ui.prefsLoadedFor = null; if (ROUTES[ui.route].roles.indexOf(v) === -1) { go(v === 'newcomer' ? 'register' : 'program'); return; } load(); return; }
     if (model === 'persona') { ui.persona = v; saveUi(); ui.prefsForm = null; ui.prefsLoadedFor = null; load(); return; }
     if (model.indexOf('lvPick.') === 0) { ui.lvPick[model.slice(7)] = v; return; }
@@ -3620,6 +5186,15 @@
   document.addEventListener('input', function (e) {
     var m = e.target.getAttribute('data-model');
     if (m === 'prog.q') { ui.prog.q = e.target.value; render(); return; }
+    if (m === 'lvq') { ui.lvQ = e.target.value; render(); return; }
+    // R4-C: ค้นหาชื่อ/หมายเหตุ (นับตัวอักษร) ในฟอร์มขอจัดคู่ • เหตุผลไม่อนุมัติ
+    if ((m === 'mr.q' || m === 'mr.note') && ui.mr) { ui.mr[m.slice(3)] = m === 'mr.note' ? e.target.value.slice(0, MR_NOTE_MAX) : e.target.value; render(); return; }
+    if (m === 'mra.reason' && ui.mra) { ui.mra.reason = e.target.value; return; }
+    // R4: ค้นหาคู่หู (กรองทันที) / ช่องพิมพ์ของฟอร์ม Event และประกาศ (เก็บค่าโดยไม่วาดใหม่ระหว่างพิมพ์)
+    if (m === 'ev.apply.q' && ui.ev.apply) { ui.ev.apply.q = e.target.value; render(); return; }
+    if (m && m.indexOf('evf.f.') === 0 && ui.evf && e.target.tagName !== 'SELECT') { setPath(m, e.target.value); ui.evf.dirty = true; return; }
+    if (m && m.indexOf('annf.') === 0 && ui.annf && e.target.type !== 'checkbox') { setPath(m, e.target.value); return; }
+    if (m && m.indexOf('ev.reason.') === 0) { ui.ev.reason[m.slice(10)] = e.target.value; return; }
     // R3-L: ค้นหาชื่อในแท็บเช็คบิล — กรอง Dropdown ทันที (data-fk คืนโฟกัส/ตำแหน่งเคอร์เซอร์หลังวาดใหม่)
     if (m === 'cash.billQ') { ui.cash.billQ = e.target.value; render(); return; }
     if (m === 'roleQ') { ui.roleQ = e.target.value; render(); return; }
@@ -3633,6 +5208,12 @@
         e.target.removeAttribute('aria-describedby'); e.target.removeAttribute('aria-invalid');
       }
       return;
+    }
+    // R4-B: ฟอร์มตั้งค่า — วาดใหม่ทันที (ปุ่มบันทึกเปิดเมื่อแก้; data-fk คืนโฟกัส/เคอร์เซอร์) แก้ชื่อหลังเตือนชื่อซ้ำ = คำเตือนหาย
+    if ((m === 'prof.nickname' || m === 'prof.phone') && ui.prof) {
+      var pk = m.slice(5); ui.prof[pk] = e.target.value; delete (ui.prof.errors || {})[pk]; ui.prof.stale = '';
+      if (pk === 'nickname' && ui.prof.dup && normNick(ui.prof.nickname) !== ui.prof.dup.name) ui.prof.dup = null;
+      render(); return;
     }
     if (m === 'ses.note') { ui.ses.note = e.target.value; return; }
     if (m === 'guest.nickname') {
@@ -3657,6 +5238,7 @@
       e.preventDefault(); H.ctab({ getAttribute: function () { return ids[j]; } }); return;
     }
     if (e.key !== 'Escape') return;
+    if (ui.moreOpen) { ui.moreOpen = false; render(); var mb = document.querySelector('[data-act="nav-more"]'); if (mb) mb.focus(); return; }
     if (ui.confirm) { ui.confirm = null; renderModal(); return; }
     if (ui.medit) { closeMedit(); return; }
     if (ui.slipView) { closeSlipView(); return; }
@@ -3671,7 +5253,8 @@
     var r = routeFromHash(), changed = r !== ui.route;
     applyHashParams(parseHashParams());
     ui.route = r; ui.banner = changed ? null : ui.banner;
-    if (changed) ui.roleNote = '';
+    if (changed) { ui.roleNote = ''; ui.lvEdit = null; ui.lvGone = {}; }
+    ui.moreOpen = false;
     if (changed) window.scrollTo(0, 0);
     load({ silent: !changed && !!ui.view, cache: true }); // R3-AC: สลับหน้า/ย้อนกลับ = ผล prefetch ในหน่วยความจำ
   });
@@ -3689,6 +5272,8 @@
   ui.route = routeFromHash();
   // โหมดจริง: หน้าแรกจาก ?page= / liff.state (doGet ส่งมา) เมื่อ URL ใน iframe ยังไม่มี #/หน้า — ไม่เปลี่ยน URL
   if (LIVE && !location.hash && HOST.initialRoute && ROUTES[HOST.initialRoute]) ui.route = HOST.initialRoute;
+  // R4 (X9): ลิงก์คำเชิญ ?page=event&inv=… — รหัสทึบในหน่วยความจำเท่านั้น เซิร์ฟเวอร์ตรวจว่าผู้เปิด = ผู้ถูกชวน
+  if (LIVE && ui.route === 'event' && !location.hash && typeof HOST.invite === 'string' && HOST.invite) { ui.ev.inv = HOST.invite; ui.ev.tab = 'register'; }
   if (LIVE && HOST.ready && typeof HOST.ready.then === 'function') {
     // โหมดจริง: วาดโครงจอ (หัว + เมนู + โครงกำลังโหลด) ทันที แล้วโหลดข้อมูลเมื่อ LIFF พร้อม — ล้มเหลว = ข้อความไทยจาก liff-auth.js
     // R3-AB: มี token ที่ยังใช้ได้ในแท็บนี้ (คำตัดสิน 62) → ยิง boot พร้อม liff.init ไม่รอ (ระหว่างรอ = จอโครงร่าง) — ไม่มีข้อมูลก๊วนเก็บในเครื่อง

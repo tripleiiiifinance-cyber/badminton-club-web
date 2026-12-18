@@ -257,7 +257,26 @@ var BadmintonLiffAuth = (function () {
       isNoToken: function () { return noToken; } };
   }
 
-  return { create: create, tokenExpMs: tokenExpMs, tokenSub: tokenSub, messageOf: messageOf, MESSAGES: MESSAGES };
+  /** R4 (X6/X9): รหัสคำเชิญทึบในลิงก์ (ไม่ใช่ memberId) — ตรงกับ INVITE_RE ใน live-boot.js */
+  var INVITE_RE = /^[A-Za-z0-9_-]{8,64}$/;
+  var LIFF_ID_RE = /^\d{6,20}-[A-Za-z0-9]{4,40}$/; // เดียวกับ entry-gas pageConfig
+  /**
+   * ลิงก์คำเชิญสำหรับปุ่ม "คัดลอกลิงก์" (pure ไม่มี LINE push / shareTargetPicker — Q32)
+   * @param {string} target LIFF ID (→ https://liff.line.me/<id>?page=event&inv=…) หรือ URL https ของหน้า Pages (ตัด query/hash เดิมทิ้ง)
+   * @param {string} inv รหัสคำเชิญ
+   * @returns {string|null} null เมื่อ target/inv ผิดรูปแบบ
+   */
+  function buildInviteUrl(target, inv) {
+    if (typeof inv !== 'string' || !INVITE_RE.test(inv) || typeof target !== 'string') return null;
+    var q = '?page=event&inv=' + inv;
+    if (LIFF_ID_RE.test(target)) return 'https://liff.line.me/' + target + q;
+    var m = /^https:\/\/([A-Za-z0-9.-]{1,253})(\/[A-Za-z0-9\/._~-]{0,200})?(?:[?#].*)?$/.exec(target);
+    if (!m) return null; // userinfo (@), พอร์ต, อักขระแปลก, http = ไม่รับ
+    return 'https://' + m[1] + (m[2] || '/') + q;
+  }
+
+  return { create: create, tokenExpMs: tokenExpMs, tokenSub: tokenSub, messageOf: messageOf, MESSAGES: MESSAGES,
+    buildInviteUrl: buildInviteUrl, INVITE_RE: INVITE_RE };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = BadmintonLiffAuth;
