@@ -12,6 +12,18 @@
 (function () {
   'use strict';
   var cfg = window.BADMINTON_CONFIG || {};
+  /** R3-AG ตัววัดเวลาเปิดแอป: performance.mark + เวลา (ms นับจากเริ่มเปิดหน้า) ในหน่วยความจำเท่านั้น — ไม่ส่งไปไหน ไม่เก็บลงเครื่อง
+   *  app.js แสดงเป็นแถบเล็กเมื่อเปิดด้วย ?debug=1 หรือแตะป้ายรุ่น 5 ครั้ง */
+  var P = window.BadmintonPerf || (window.BadmintonPerf = (function () {
+    var t = {}, info = {};
+    function now() { try { return Math.round(performance.now()); } catch (e) { return null; } }
+    return {
+      t: t, info: info,
+      mark: function (n) { if (Object.prototype.hasOwnProperty.call(t, n)) return; t[n] = now(); try { performance.mark('bdm-' + n); } catch (e) { /* ignore */ } },
+      note: function (k, v) { info[k] = v; }
+    };
+  })());
+  P.mark('js'); // สคริปต์ทุกตัวก่อนหน้านี้ (defer ตามลำดับ) โหลดและรันแล้ว
   var statusEl = document.getElementById('auth-status');
   var auth = null, retrying = false;
   /** ข้อความสถานะ + ปุ่ม "ล็อกอินใหม่" เมื่อหยุดล็อกอินอัตโนมัติแล้ว (QA-53/54: กดเองเท่านั้น) */
@@ -76,17 +88,35 @@
   // R3-AA: ตัวขนส่ง — 'fetch' (หน้า GitHub Pages: POST JSON ไป apiUrl = URL /exec) หรือ 'gas' (google.script.run ใน HtmlService เดิม)
   // R3-AB: onUnauthenticated(res, token ที่ใช้, ลองใหม่แล้วหรือยัง) — token เก่าจากแท็บถูกปฏิเสธ = 'retry' (adapter ลองใหม่ครั้งเดียวด้วย token สด)
   //   ไม่มีข้อมูลก๊วนเก็บในเครื่อง (ผู้ใช้สั่ง: ข้อมูลอยู่บน Google ชีตเท่านั้น) — เก็บเฉพาะ ID token ใน sessionStorage (คำตัดสิน 62)
-  var gasOpts = { idToken: auth.idToken, onUnauthenticated: auth.onUnauthenticated };
+  // R3-AG: วัดเวลาที่ได้ token ครั้งแรก (จากแท็บ = ยิงพร้อม liff.init / จาก LIFF = หลัง init) — ส่งต่อผลเดิมทุกครั้ง
+  var rawIdToken = auth.idToken;
+  function idTokenTimed(o) {
+    var early = typeof auth.hasEarlyToken === 'function' && auth.hasEarlyToken() && !(o && o.forWrite);
+    var p = rawIdToken(o);
+    if (!Object.prototype.hasOwnProperty.call(P.t, 'token')) Promise.resolve(p).then(function (x) { if (x && !P.t.token) { P.mark('token'); P.note('tokenFrom', early ? 'tab' : 'liff'); } }, function () {});
+    return p;
+  }
+  /** R3-AG: โหมดวัดเวลา = เปิดด้วย ?debug=1 (หรือใน liff.state) → แถบเวลา + ขอ timing จากเซิร์ฟเวอร์ (debug:true) */
+  var debugOn = (function () { try { return /(?:^|[?&]|%26|%3F)debug(?:=|%3D)1\b/i.test(String(window.location.search || '')) || /[?&]debug=1\b/.test(String(window.location.hash || '')); } catch (e) { return false; } })();
+  var gasOpts = { idToken: idTokenTimed, onUnauthenticated: auth.onUnauthenticated, debug: debugOn };
   if (cfg.transport === 'fetch') {
     gasOpts.transport = 'fetch'; gasOpts.apiUrl = cfg.apiUrl || null;
     // เวลารอเซิร์ฟเวอร์: ค่าเริ่ม 30 วิ / สลิป 60 วิ (api-adapter) — config.js ของ build ไม่ใส่ช่องนี้; ใช้เฉพาะชุดทดสอบ (tests/ui/pages-harness.html) ย่อเวลา
     if (+cfg.apiTimeoutMs > 0) gasOpts.timeoutMs = +cfg.apiTimeoutMs;
     if (+cfg.apiUploadTimeoutMs > 0) gasOpts.uploadTimeoutMs = +cfg.apiUploadTimeoutMs;
   }
+  P.mark('liffStart');
+  var readyP = auth.init();
+  readyP.then(function () { P.mark('liffDone'); }, function () { P.mark('liffFail'); });
   window.BadmintonUiHost = {
     mode: 'gas', // = หน้าเว็บจริง (app.js LIVE) ทั้งสองตัวขนส่ง
     transport: cfg.transport === 'fetch' ? 'fetch' : 'gas',
-    ready: auth.init(),
+    ready: readyP,
+    /** R3-AG: แสดงแถบวัดเวลาเมื่อเปิดด้วย ?debug=1 (หรือใน liff.state) */
+    debug: debugOn,
+    perf: P,
+    /** R3-AG: เปิดแอปครั้งแรกขอเฉพาะหน้าปัจจุบัน แล้วขอหน้าอื่นเบื้องหลัง — เปิดด้วย config bootSplit:true หรือ ?split=1 (ทดลองวัดเทียบ) */
+    splitBoot: cfg.bootSplit === true || (function () { try { return /(?:^|[?&]|%26|%3F)split(?:=|%3D)1\b/i.test(String(window.location.search || '')); } catch (e) { return false; } })(),
     /** R3-AB: มี token ที่ยังใช้ได้จากการเปิดก่อนหน้าในแท็บนี้ → app.js โหลดข้อมูลพร้อม liff.init ได้ */
     early: typeof auth.hasEarlyToken === 'function' && auth.hasEarlyToken(),
     isLeaving: auth.isLeaving,

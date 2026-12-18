@@ -401,9 +401,12 @@ var BadmintonApiAdapter = (function () {
     function fetchBody(fnName, args) {
       var op = FETCH_OP[fnName];
       if (!op) return null;
-      if (op === 'view') return { op: op, name: args[0], args: args[1] };
+      // R3-AG: โหมดวัดเวลา (?debug=1) เท่านั้น → debug:true ให้เซิร์ฟเวอร์แนบ timing (op view/execute) — ปกติไม่ส่ง = รูปคำตอบเดิม
+      var dbg = gas.debug === true || (typeof gas.debug === 'function' && gas.debug() === true);
+      if (op === 'view') { var v = { op: op, name: args[0], args: args[1] }; if (dbg) v.debug = true; return v; }
       var r = args[0] || {}, b = { op: op };
       ['action', 'commandId', 'auth', 'payload'].forEach(function (k) { if (r[k] !== undefined) b[k] = r[k]; });
+      if (dbg && op === 'execute') b.debug = true;
       return b;
     }
     function timeoutError(op) {
@@ -504,6 +507,8 @@ var BadmintonApiAdapter = (function () {
       var k = preKey(name, rest);
       return Object.prototype.hasOwnProperty.call(preload.map, k) ? clone(preload.map[k]) : null;
     }
+    // R3-AG: นับการล้างจากคำสั่งเขียน/บัญชีเปลี่ยน — ผล prefetch เบื้องหลังที่ส่งก่อนการล้างไม่ถูกนำมาเติม
+    var writeGen = 0;
     function clearPreload() { preload = { at: 0, map: {} }; }
     /** มีผล boot ที่ยังใช้ได้ (มี sessionInfo) — app.js ใช้ตัดสินว่าสลับหน้าโดยไม่เรียก boot ใหม่ได้ */
     function hasPreload() { return preloadFresh() && Object.prototype.hasOwnProperty.call(preload.map, preKey('sessionInfo', [])); }
@@ -547,7 +552,7 @@ var BadmintonApiAdapter = (function () {
         var sig = action + '|' + stableJson(payload);
         if (unsureCid[sig]) cid = unsureCid[sig];
         calls.push({ action: action, commandId: cid, payload: clone(payload), source: 'gas' });
-        clearPreload(); // ข้อมูลจะเปลี่ยน — ห้ามใช้ผล boot เดิม
+        clearPreload(); writeGen++; // ข้อมูลจะเปลี่ยน — ห้ามใช้ผล boot เดิม (รวมผล prefetch เบื้องหลังที่ยังไม่มาถึง)
         return withToken(function (t) { return gasCall('apiExecute', [{ commandId: cid, auth: { idToken: t }, action: action, payload: payload }]); }, false, true)
           .then(function (res) {
             var c = res && res.code;
@@ -628,6 +633,7 @@ var BadmintonApiAdapter = (function () {
       var gen = ++bootGen;
       function current() { return gen === bootGen; }
       return readP('boot', actor, o).then(function (r) {
+        lastTiming = timingOf(r); // R3-AG: เวลาฝั่งเซิร์ฟเวอร์ (ถ้ามี) สำหรับแถบวัดเวลา
         if (r && r.code === 'UNKNOWN_VIEW') {
           if (!current()) return { ok: false, code: 'STALE_BOOT', stale: true };
           return readP('sessionInfo', actor).then(function (x) { if (current() && x && x.ok && x.data && x.data.sessionId) SID = x.data.sessionId; return x; });
@@ -653,7 +659,44 @@ var BadmintonApiAdapter = (function () {
         return si;
       });
     });
-    api.clearPreload = clearPreload;
+    /**
+     * R3-AG เปิดแอปครั้งแรกเร็วขึ้น: boot แรกขอเฉพาะหน้าปัจจุบัน (prefetch:false) แล้วหน้าจอเรียก prefetchBoot เบื้องหลัง 1 ครั้ง
+     * ผลเติมลง map เดิมเฉพาะช่องที่ยังไม่มี (ไม่ทับผลที่ใหม่กว่า) — ทิ้งเมื่อมีคำสั่งเขียน/บัญชีเปลี่ยนระหว่างรอ, รอบเปลี่ยน, หรือ map หมดอายุ
+     * ไม่ต่ออายุ map (อายุนับจาก boot แรก) — หน่วยความจำของหน้าเท่านั้น ไม่ลง storage
+     */
+    var lastTiming = null;
+    function timingOf(r) {
+      var x = r && (r.timing || (r.data && r.data.timing));
+      if (!x || typeof x !== 'object') return null;
+      var out = {};
+      // contracts.md R3-AG: {authMs, readMs, reads, buildMs, totalMs, cacheHits, cacheMisses, tokenCached} — ตัวเลข/boolean เท่านั้น
+      ['authMs', 'readMs', 'reads', 'buildMs', 'totalMs', 'cacheHits', 'cacheMisses'].forEach(function (k) { if (typeof x[k] === 'number' && isFinite(x[k])) out[k] = Math.round(x[k]); });
+      if (typeof x.tokenCached === 'boolean') out.tokenCached = x.tokenCached;
+      return Object.keys(out).length ? out : null;
+    }
+    api.bootTiming = function () { return lastTiming ? clone(lastTiming) : null; };
+    api.prefetchBoot = function (actor, opts) {
+      if (!gas) return Promise.resolve({ ok: false, code: 'NOT_LIVE', merged: 0 });
+      var o = { prefetch: true }; opts = opts || {};
+      ['route', 'sessionId', 'dateBkk', 'scope', 'otherId'].forEach(function (k) { if (typeof opts[k] === 'string' && opts[k]) o[k] = opts[k]; });
+      var wg = writeGen;
+      return readP('boot', actor, o).then(function (r) {
+        var tm = timingOf(r);
+        if (!r || !r.ok) return { ok: false, code: (r && r.code) || 'BAD_RESPONSE', merged: 0, timing: tm };
+        var d = r.data || {}, si = d.sessionInfo;
+        var sid = d.sessionId || (si && si.data && (si.data.sessionId || (si.data.session && si.data.session.sessionId))) || null;
+        if (wg !== writeGen || !preloadFresh() || preload.sid !== sid || !si || !si.ok) return { ok: true, merged: 0, dropped: true, timing: tm };
+        var n = 0, map = preload.map;
+        function put(k, v) { if (!Object.prototype.hasOwnProperty.call(map, k)) { map[k] = v; n++; } }
+        Object.keys(d.views || {}).forEach(function (k) { var a = bootArgs(k, sid, o); if (a) put(preKey(a[0], argList(a[1])), d.views[k]); });
+        (Array.isArray(d.prefetch) ? d.prefetch : []).forEach(function (e) {
+          if (!e || typeof e.name !== 'string' || !Array.isArray(e.args) || !e.result || typeof e.result !== 'object') return;
+          put(preKey(e.name, argList(e.args)), e.result);
+        });
+        return { ok: true, merged: n, timing: tm };
+      });
+    };
+    api.clearPreload = function () { clearPreload(); writeGen++; };
     api.hasPreload = function () { return !!gas && hasPreload(); };
     api.programView = net(function (actor) { return readS('programView', actor); });
     api.historicalMatches = net(function (actor, p) { return readP('historicalMatches', actor, p && p.dateBkk ? { dateBkk: p.dateBkk } : {}); });

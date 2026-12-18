@@ -1206,3 +1206,46 @@ body.modal-open .toasts { opacity: 0; visibility: hidden; pointer-events: none; 
 .state.auth-stop .st-art .sb-ck { fill: var(--amber); }
 .state.auth-stop p { margin: .4rem auto 0; max-width: 32rem; line-height: 1.6; }
 .state.auth-stop .btn { margin-top: .9rem; min-height: 44px; max-width: 100%; }
+
+/* R3-AG ป้ายรุ่น (แตะ 5 ครั้ง = แถบเวลา) + แถบวัดเวลาเปิดแอป (?debug=1) — อยู่เหนือเมนูล่าง ไม่บังปุ่ม */
+.ver-line { margin: 1.25rem 0 .25rem; text-align: center; }
+.ver-tag { min-height: var(--tap); min-width: var(--tap); padding: 0 .75rem; border: 0; background: transparent; color: var(--muted); font: inherit; font-size: .75rem; cursor: pointer; }
+.perf-bar { position: fixed; left: calc(.5rem + var(--sa-l)); right: calc(.5rem + var(--sa-r)); bottom: calc(var(--nav-h) + var(--sa-b) + .5rem); z-index: 60;
+  max-height: 45vh; overflow: auto; background: rgba(15, 27, 45, .94); color: #f7f3e8; border-radius: 12px; padding: .5rem .75rem; font-size: .75rem; box-shadow: 0 6px 20px rgba(0, 0, 0, .25); }
+.perf-bar .pb-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem; }
+.perf-bar .pb-btns { display: flex; gap: .4rem; }
+.perf-bar .btn.sm { min-height: var(--tap); }
+.perf-bar .pb-body { margin: .4rem 0 0; white-space: pre-wrap; word-break: break-word; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .72rem; line-height: 1.5; }
+@media (min-width: 768px) { .perf-bar { bottom: calc(1rem + var(--sa-b)); left: auto; width: 26rem; } }
+
+/* R3-AH รายชื่อสมาชิกทั้งหมด (แอดมิน) + หน้าต่างแก้ของแต่ละคน */
+.m-rows .m-row { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.m-rows .m-row .who { min-width: 0; }
+.m-row .m-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: .15rem .4rem; }
+.m-row .m-name b { overflow-wrap: anywhere; }
+.m-row .m-lv { font-size: .8rem; color: var(--muted); white-space: nowrap; }
+.m-row .m-lv.pending { color: var(--amber); }
+.m-row .acts .btn { min-height: var(--tap); min-width: 4.5rem; }
+.m-rows .m-row { content-visibility: auto; contain-intrinsic-size: auto 76px; } /* 60+ คน: วาดเฉพาะแถวที่อยู่ในจอ เลื่อนลื่น */
+.m-list .seg { flex-wrap: wrap; }
+.m-list .seg button { min-height: var(--tap); }
+.modal.medit { max-height: calc(100dvh - 1rem - var(--sa-b)); overflow: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: .55rem; }
+.modal.medit h2 { margin: 0; overflow-wrap: anywhere; }
+.medit .me-sec { border: 1px solid var(--line); border-radius: 12px; padding: .5rem .65rem .65rem; margin: 0; min-width: 0; }
+.medit .me-sec legend { font-weight: 700; padding: 0 .3rem; }
+.medit .me-opts { display: grid; gap: .35rem; }
+.medit .me-opts.two { grid-template-columns: 1fr 1fr; }
+.medit .me-opt { display: flex; gap: .55rem; align-items: flex-start; min-height: var(--tap); padding: .45rem .55rem; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
+.medit .me-opt input { width: 1.2rem; height: 1.2rem; margin-top: .15rem; flex: none; }
+.medit .me-opt.on { border-color: var(--green); background: var(--green-soft); }
+.medit .me-opt.off { cursor: not-allowed; opacity: .75; background: #f6f6f6; }
+.medit .me-txt { display: flex; flex-direction: column; min-width: 0; }
+.medit .me-txt b, .medit .me-txt small { overflow-wrap: anywhere; }
+.medit .me-why { color: var(--red); }
+.medit .me-steps { margin: 0; padding-left: 1.2rem; font-size: .85rem; }
+.medit .me-steps .done { color: var(--green-ink); }
+.medit .me-steps .fail { color: var(--red); font-weight: 600; }
+.medit .me-steps .todo { color: var(--muted); }
+.medit .btn-row { position: sticky; bottom: -1rem; background: #fff; padding: .5rem 0 .25rem; justify-content: flex-end; }
+.medit .btn-row .btn { min-height: var(--tap); }
+@media (max-width: 380px) { .medit .me-opts.two { grid-template-columns: 1fr; } }
