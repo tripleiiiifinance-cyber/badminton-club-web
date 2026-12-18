@@ -18,8 +18,21 @@
   /** QA-53/54: liff-auth หยุดล็อกอินอัตโนมัติแล้ว (ปุ่ม "ล็อกอินใหม่" อยู่ที่แถบสถานะของ live-boot) */
   function authStopped() { return LIVE && typeof HOST.isStopped === 'function' && HOST.isStopped(); }
   var AUTH_STOP_CODES = { UNAUTHENTICATED: 1, LOGIN_REQUIRED: 1, RELOGIN_LOOP: 1, LOGIN_MANUAL: 1 };
+  /** ผลนี้เกิดเพราะยืนยันตัวตนไม่ได้ และ liff-auth หยุดแล้ว (หยุดล็อกอินอัตโนมัติ QA-53/54 หรือไม่ได้ ID token QA-60) */
+  function authStopRes(res) { return !!(res && !res.ok && AUTH_STOP_CODES[res.code] && authStopped()); }
+  /** QA-60 / คำตัดสิน 41, 52: ข้อความอยู่ที่แถบสถานะของ live-boot อย่างเดียว — หน้าว่าง ไม่มีกล่อง/แถบซ้ำ ไม่มีป้ายบทบาท */
+  function authBlank() { return authStopRes(ui.pageError); }
   /** R3-AA: เริ่ม LIFF ไม่สำเร็จ (HOST.ready reject) — จำไว้ ไม่ให้การโหลดซ้ำอัตโนมัติ (ทุก 20 วิ/กลับมาที่แอป) ทับข้อความด้วย LOGIN_REQUIRED */
   var bootError = null;
+  /** QA-66 (คำตัดสิน 73): ข้อมูลจาก boot (token ในแท็บ) ขึ้นจอแล้ว แต่ liff.init ล้มเหลว/หมดเวลา → คงข้อมูล + แถบเตือน "ดูได้อย่างเดียว"
+   *  ปุ่มคำสั่งปิด (คำสั่งต้องรอ liff.init — QA-65) ไม่โหลดซ้ำเอง ปุ่ม "ลองใหม่" = โหลดหน้าใหม่ */
+  var liffReadOnly = false;
+  function readOnly() { return LIVE && liffReadOnly; }
+  /** ปุ่มที่ส่งคำสั่ง/อัปโหลด/ดูรูปสลิป (ถึงเซิร์ฟเวอร์ด้วย token ที่ต้องรอ liff.init) — ปิดในโหมดดูได้อย่างเดียว */
+  var CMD_ACTS = { rest: 1, arrive: 1, 'save-plan': 1, 'save-manual': 1, waive: 1, unwaive: 1, call: 1, start: 1, 'cancel-game': 1, result: 1, move: 1, remove: 1,
+    'edit-save': 1, 'refill-ok': 1, 'pick-repl': 1, 'prefs-save': 1, shuttle: 1, 'sh-confirm': 1, 'sh-clear': 1, 'adj-ok': 1, 'refund-ok': 1, 'drink-ok': 1, 'dre-save': 1,
+    'dr-void': 1, 'set-cashier': 1, 'dk-add': 1, 'dk-restore': 1, 'dk-save': 1, 'dk-remove': 1, freeze: 1, 'self-freeze': 1, 'freeze-m': 1, 'issue-extras': 1,
+    'pay-ok': 1, 'pay-no': 1, slip: 1, cslip: 1, 'slip-view': 1, 'save-price': 1, 'lv-ok': 1, 'register-dup-ok': 1, register: 1, 'modal-ok': 1 };
   var BOOT_RETRY = { LIFF_INIT_TIMEOUT: 1, LOGIN_REDIRECT_TIMEOUT: 1, LIFF_INIT_FAILED: 1, LIFF_SDK_MISSING: 1 };
   var MOCK = LIVE ? null : window.BadmintonLocalData;
   var SESSION_FALLBACK = MOCK ? MOCK.SESSION_ID : null;
@@ -139,7 +152,8 @@
   // R3-L: เปิดแท็บย่อยของหน้าค่าใช้จ่ายตรง ๆ ตอนเปิดแอป (ลิงก์/ตัวจับภาพ) เช่น #/expenses?role=cashier&ctab=bill
   // ใช้เฉพาะตอนเริ่ม — ย้อนกลับ/สลับหน้าภายหลังใช้แท็บที่ผู้ใช้เลือกล่าสุด (state ของหน้า)
   if (CTAB_IDS[params.ctab]) ui.cash.tab = params.ctab;
-  function saveUi() { try { sessionStorage.setItem(STORE_UI, JSON.stringify({ role: ui.role, persona: ui.persona, cashTab: ui.cash.tab })); } catch (e) { /* ignore */ } }
+  // R3-AB (ผู้ใช้สั่ง: ข้อมูลอยู่บน Google ชีตเท่านั้น): โหมดจริงจำได้แค่แท็บย่อยที่เลือก (ค่าหน้าจอ) — ไม่มีบทบาท/ตัวตน/ข้อมูลก๊วนในเครื่อง
+  function saveUi() { try { sessionStorage.setItem(STORE_UI, JSON.stringify(LIVE ? { cashTab: ui.cash.tab } : { role: ui.role, persona: ui.persona, cashTab: ui.cash.tab })); } catch (e) { /* ignore */ } }
 
   function parseHashParams() {
     var h = location.hash || '', q = h.indexOf('?') === -1 ? '' : h.slice(h.indexOf('?') + 1), out = {};
@@ -223,6 +237,7 @@
   function btn(label, act, o) {
     o = o || {};
     var key = o.key || act, busy = !!ui.pending[key], attrs = ' data-act="' + esc(act) + '"';
+    if (readOnly() && CMD_ACTS[act]) { o = Object.assign({}, o, { disabled: true, title: o.title || 'เชื่อม LINE ไม่สำเร็จ • ดูได้อย่างเดียว' }); attrs += ' data-ro="1"'; } // QA-66
     Object.keys(o.data || {}).forEach(function (k) { attrs += ' data-' + k + '="' + esc(o.data[k]) + '"'; });
     return '<button type="button" class="btn ' + (o.cls || '') + '"' + attrs + (o.disabled || busy ? ' disabled' : '') +
       (busy ? ' aria-busy="true" data-busy="' + esc(o.busyText || 'กำลังบันทึก…') + '"' : '') +
@@ -266,9 +281,16 @@
   function newcomerView() {
     return { ok: true, data: { session: { sessionId: SESSION_FALLBACK, label: '' }, members: [], actor: null, menus: [], permissions: {}, now: Date.now() } };
   }
-  function sessionView(a) {
+  /** QA-64: ผลของการโหลดที่ถูกแทนแล้ว (มีการโหลดที่ใหม่กว่า เช่นบัญชีเปลี่ยน/สลับหน้าเร็ว) — ห้ามแก้ state ใด ๆ */
+  var STALE = { ok: false, code: 'STALE_LOAD', stale: true };
+  function sessionView(a, seq) {
     if (LIVE) {
-      return api.session(a).then(function (res) {
+      // R3-AB: มุมมองรวม boot = 1 คำขอ (sessionInfo + มุมมองของหน้านี้) — pageRequest ด้านล่างได้ผลจากหน่วยความจำของ adapter ไม่ยิงซ้ำ
+      var bootOpts = { route: ui.route, dateBkk: ui.route === 'history' ? ui.hist.date : null, scope: ui.route === 'table' ? ui.tb.scope : null, otherId: ui.route === 'table' ? ui.tb.other || null : null };
+      return (typeof api.boot === 'function' ? api.boot(a, bootOpts) : api.session(a)).then(function (res) {
+        // QA-64 (คำตัดสิน 72): คำตอบของ token/บัญชีเก่าที่มาช้ากว่า → ทิ้งก่อนแตะ ui.role / ui.page / ui.route
+        if (seq != null && seq !== loadSeq) return STALE;
+        if (res && res.stale) return STALE;
         // NOT_REGISTERED = token ผ่านแต่ยังไม่สมัคร → หน้าสมัคร (เซิร์ฟเวอร์ตรวจ token ซ้ำตอนสมัคร)
         // UNAUTHENTICATED = token เสีย/หมดอายุ/ระบบตั้งค่าไม่ครบ/ถูกระงับ → liff-auth ล็อกอินใหม่ (adapter แจ้งแล้ว) + ข้อความไทย
         if (!res.ok && res.code === 'UNAUTHENTICATED') {
@@ -304,25 +326,36 @@
   function load(opt2) {
     opt2 = opt2 || {};
     // R3-AA: LIFF เริ่มไม่สำเร็จแล้ว → ไม่เรียกเซิร์ฟเวอร์ (ไม่มี token) คงข้อความ + ปุ่ม "ลองใหม่" ไว้
-    if (bootError) { ui.loading = false; ui.refreshing = false; ui.pageError = bootError; render(); return Promise.resolve(); }
+    // QA-66: ดูได้อย่างเดียว (ข้อมูลขึ้นแล้ว) → คงข้อมูลเดิม ไม่ยิงคำขอ (ไม่วน)
+    if (bootError) { ui.loading = false; ui.refreshing = false; if (!readOnly()) ui.pageError = bootError; render(); return Promise.resolve(); }
     var seq = ++loadSeq;
     window.__appIdle = false; // ให้ตัวจับภาพรอจนโหลดเสร็จ (รวมการอัปเดตเงียบ)
     if (!opt2.silent) { ui.loading = true; ui.pageError = null; ui.animate = true; render(); } else { ui.refreshing = true; paintRefreshing(); }
     var a = actor();
-    return sessionView(a).then(function (res) {
+    return sessionView(a, seq).then(function (res) {
+      if (seq !== loadSeq || res.stale) return [STALE, null]; // QA-64: ถูกแทนแล้ว — ไม่ตั้ง ui.view
       if (!res.ok) return [res, null];
       ui.view = res.data;
       if (ROUTES[ui.route].roles.indexOf(ui.role) === -1) return [res, null]; // ไม่ขอข้อมูลหน้าที่ไม่มีสิทธิ์
-      var req = pageRequest(LIVE ? actor() : a), keys = Object.keys(req); // โหมดจริง: รู้ memberId หลัง sessionInfo
+      // R3-AB: ยังไม่สมัคร = ฟอร์มสมัครว่างทันที (เซิร์ฟเวอร์ตอบ NOT_REGISTERED แล้ว ไม่ต้องถาม myProfile ซ้ำ)
+      if (LIVE && ui.role === 'newcomer' && ui.route === 'register') return [res, { register: { ok: false, code: 'NOT_REGISTERED' } }];
+      var req = pageRequest(LIVE ? actor() : a), keys = Object.keys(req); // โหมดจริง: รู้ memberId หลัง sessionInfo (ผลจาก boot ในหน่วยความจำ)
       return Promise.all(keys.map(function (k) { return req[k]; })).then(function (vals) {
         var o = {}; keys.forEach(function (k, i) { o[k] = vals[i]; }); return [res, o];
       });
     }).then(function (pair) {
-      if (seq !== loadSeq) return;
+      if (seq !== loadSeq) return; // QA-64: การโหลดที่ถูกแทนไม่ล้าง preload ของการโหลดใหม่ และไม่แก้จอ
+      if (LIVE && typeof api.clearPreload === 'function') api.clearPreload(); // ผล boot ใช้ครั้งเดียวต่อการโหลด
       var res = pair[0], extra = pair[1];
       ui.loading = false; ui.refreshing = false;
+      // R3-AB: เริ่มพร้อม liff.init แล้ว LIFF ล้มเหลวระหว่างรอ → ข้อความเชื่อม LINE ไม่สำเร็จ (ไม่ทับด้วยข้อมูล)
+      if (bootError) { if (!readOnly()) ui.pageError = bootError; render(); return; } // QA-66: ดูได้อย่างเดียว = คงข้อมูลบนจอ
       if (!res.ok) {
-        if (!opt2.silent || !ui.view) ui.pageError = res;
+        // QA-60: ยืนยันตัวตนไม่ได้ + หยุดแล้ว → หน้าว่าง (ข้อความที่แถบสถานะด้านบน) ไม่ใช่แถบ "เน็ตหลุด" แม้เป็นการอัปเดตเงียบ
+        if (authStopRes(res)) { ui.pageError = res; ui.banner = null; }
+        else if (!opt2.silent || !ui.view) ui.pageError = res;
+        // ปัญหาตัวตน/กำลังพาไปล็อกอิน (ยังไม่หยุด) ไม่ใช่ "เน็ตหลุด" — ไม่มีปุ่มลองอีกครั้ง
+        else if (AUTH_STOP_CODES[res.code] || res.code === 'LOGIN_REDIRECT') ui.banner = { kind: 'invalid', tag: 'ล็อกอิน LINE', message: res.message };
         else ui.banner = { kind: 'offline', tag: 'เน็ตหลุด', message: res.message + ' • ข้อมูลบนจออาจไม่ล่าสุด', retry: function () { return load({ silent: true }); } };
       } else {
         ui.pageError = null; ui.page = {}; ui.updatedAt = res.data.now;
@@ -340,7 +373,8 @@
   }
   function paintRefreshing() {
     var el = document.getElementById('refresh-ind');
-    if (el) el.textContent = ui.refreshing ? 'กำลังอัปเดต…' : (ui.updatedAt ? 'อัปเดต ' + hhmm(ui.updatedAt) : '');
+    if (!el) return;
+    el.textContent = ui.refreshing ? 'กำลังอัปเดต…' : (ui.updatedAt ? 'อัปเดต ' + hhmm(ui.updatedAt) : '');
   }
 
   // ---------- คำสั่ง: กันกดซ้ำ + รอ adapter ยืนยัน ----------
@@ -349,6 +383,7 @@
   /** onFail(res) คืน true = หน้าจอจัดการคำตอบเอง (เช่น R3-Z เตือนชื่อซ้ำที่ช่องชื่อเล่น) ไม่แสดงแถบข้อผิดพลาด */
   function act(key, fn, success, after, onFail) {
     if (ui.pending[key]) return Promise.resolve(null); // กดซ้ำระหว่างรอ = ไม่ส่งซ้ำ
+    if (readOnly()) { render(); return Promise.resolve(null); } // QA-66: ดูได้อย่างเดียว — ไม่ส่งคำสั่ง (แถบเตือนอยู่ด้านบนแล้ว)
     var rid = newRid();
     // commandId เดิมตลอดการลองใหม่ → เซิร์ฟเวอร์บันทึกครั้งเดียว (ProcessedEvents)
     function run() {
@@ -367,6 +402,10 @@
           return load({ silent: true }).then(function () { return res; });
         }
         if (res && res.code !== 'NETWORK') saveState();
+        // QA-60: กดคำสั่งตอนยืนยันตัวตนไม่ได้และหยุดแล้ว → หน้าว่าง ข้อความที่แถบสถานะอย่างเดียว (ไม่ขึ้นแถบ "บันทึกไม่ได้" ซ้ำ)
+        if (authStopRes(res)) { ui.pageError = res; ui.banner = null; render(); return res; }
+        // QA-66: กดก่อน liff.init หมดเวลา (คำสั่งรอ init ตาม QA-65) → ยังไม่ถูกส่ง; แถบ "ดูได้อย่างเดียว" อยู่ด้านบนแล้ว
+        if (readOnly() && res && res.code === 'LOGIN_REQUIRED') { ui.banner = { kind: 'invalid', tag: 'ยังไม่ได้บันทึก', message: 'เชื่อม LINE ไม่สำเร็จ คำสั่งนี้จึงยังไม่ถูกส่ง กด "ลองใหม่" ที่แถบด้านบน' }; render(); return res; }
         if (onFail && res && onFail(res)) { ui.banner = null; render(); return res; }
         showError(res, run);
         if (res && api.errorKind(res) === 'conflict') return load({ silent: true }).then(function () { return res; });
@@ -546,8 +585,11 @@
     if (LIVE) {
       return '<div class="appheader"><header class="topbar"><span class="brand">ก๊วนแบด 4 สนาม</span>' +
         // (52) LIFF ไม่พร้อม/หมดเวลา = ยังไม่รู้ตัวตน → ไม่แสดงป้ายบทบาท
-        (bootError ? '' : '<span class="role-now">' + esc(ROLE_LABEL[ui.role]) + (who ? ' • ' + esc(who) : '') + '</span>') +
-        (can('level.confirm') ? '<a class="hdr-link" href="#/members">' + (isAdmin() ? 'ระดับมือ / คนเก็บเงิน' : 'ยืนยันระดับมือ') + '</a>' : '') +
+        // R3-AB: จอโครงร่างระหว่างรอ boot (ยังไม่มีข้อมูลตัวตนจากเซิร์ฟเวอร์) ไม่แสดงป้ายบทบาทค่าเริ่ม "สมาชิก" ที่อาจผิด
+        // QA-60: หยุดเพราะยืนยันตัวตนไม่ได้ (เช่นไม่มีสิทธิ์ openid) = ยังไม่รู้ตัวตนเช่นกัน → ไม่แสดงป้ายบทบาท/ลิงก์ผู้จัด
+        // QA-66: ดูได้อย่างเดียว = ข้อมูล (และตัวตนที่เซิร์ฟเวอร์ตรวจ token แล้ว) ยังอยู่บนจอ → คงป้ายบทบาท
+        ((bootError && !readOnly()) || authBlank() || !ui.view ? '' : '<span class="role-now">' + esc(ROLE_LABEL[ui.role]) + (who ? ' • ' + esc(who) : '') + '</span>') +
+        (!authBlank() && can('level.confirm') ? '<a class="hdr-link" href="#/members">' + (isAdmin() ? 'ระดับมือ / คนเก็บเงิน' : 'ยืนยันระดับมือ') + '</a>' : '') +
         '</header></div>';
     }
     var sim = api.devtools.getSimulation();
@@ -576,8 +618,19 @@
       return '<a href="#/' + r + '"' + (ui.route === r ? ' aria-current="page"' : '') + '><span class="nav-ico">' + icon(ROUTES[r].icon, 'ico') + '</span><span>' + esc(ROUTES[r].label) + '</span></a>';
     }).join('') + '</nav>';
   }
+  /** QA-66: แถบเตือนถาวร (ปิดไม่ได้) เมื่อเชื่อม LINE ไม่สำเร็จหลังข้อมูลขึ้นจอแล้ว + ปุ่ม "ลองใหม่" (โหลดหน้าใหม่) */
+  function roStripHtml() {
+    if (!readOnly()) return '';
+    return '<div class="banner invalid ro-strip" role="status"><span class="msg"><span class="tag">เชื่อม LINE ไม่สำเร็จ • ดูได้อย่างเดียว:</span> ' +
+      'ข้อมูลบนจออาจไม่ล่าสุด และยังกดปุ่มบันทึกไม่ได้ ตรวจสัญญาณเน็ตแล้วกด "ลองใหม่"</span>' +
+      (typeof HOST.retry === 'function' ? btn('ลองใหม่', 'boot-retry', { cls: 'sm primary' }) : '') + '</div>';
+  }
   function bannerHtml() {
-    var b = ui.banner; if (!b) return '';
+    var b = ui.banner; if (!b) return roStripHtml();
+    if (readOnly()) return roStripHtml() + bannerOne(b);
+    return bannerOne(b);
+  }
+  function bannerOne(b) {
     return '<div class="banner ' + b.kind + '" role="alert"><span class="msg"><span class="tag">' + esc(b.tag || '') + ':</span> ' + esc(b.message) +
       (b.reasons && b.reasons.length ? '<ul class="reasons">' + b.reasons.slice(0, 6).map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>' : '') + '</span>' +
       (b.retry ? btn('ลองอีกครั้ง', 'banner-retry', { cls: 'sm' }) : '') + btn('ปิด', 'banner-close', { cls: 'sm ghost', aria: 'ปิดข้อความ' }) + '</div>';
@@ -606,15 +659,18 @@
   }
   function pageHtml() {
     var r = ui.route;
+    if (authBlank()) return ''; // QA-53/54/60: ก่อนตรวจสิทธิ์หน้า — ยังไม่รู้ตัวตน ไม่ขึ้น "สิทธิ์ไม่พอ"
     if (ROUTES[r].roles.indexOf(ui.role) === -1) return stateFrame('forbidden', r === 'matching' ? 'หน้าจัดคู่สำหรับผู้จัดก๊วนของรอบนี้เท่านั้น (แอดมินก็เปิดไม่ได้)' : 'หน้านี้สำหรับ ' + ROUTES[r].roles.map(function (x) { return ROLE_LABEL[x]; }).join(' / ') + ' เท่านั้น');
     if (ui.preview && ui.preview !== 'conflict') return '<p class="note">ตัวอย่างสถานะ (เลือกจากเครื่องมือทดสอบ)</p>' + stateFrame(ui.preview, 'ยังไม่มีรายการในหน้า ' + ROUTES[r].label);
     if (ui.loading && !ui.view) return stateFrame('loading');
     // คำตัดสินหัวหน้าทีม (QA-53/54): หยุดล็อกอินอัตโนมัติแล้ว → ข้อความ + ปุ่ม "ล็อกอินใหม่" อยู่ที่แถบสถานะด้านบนอย่างเดียว ไม่ซ้ำในกล่องข้อผิดพลาด
-    if (ui.pageError && authStopped() && AUTH_STOP_CODES[ui.pageError.code]) return '';
+    // QA-60: ไม่ได้ ID token (ไม่มีสิทธิ์ openid) ก็เช่นกัน — แถบเหลืองอย่างเดียว (ไม่มีปุ่ม)
     // R3-AA: เริ่ม LIFF ไม่สำเร็จ/หมดเวลา → ข้อความไทย + ปุ่ม "ลองใหม่" (โหลดหน้าใหม่) แทนค้าง "กำลังโหลด"
     if (ui.pageError && bootError && ui.pageError === bootError) return stateFrame('error', bootError.message, BOOT_RETRY[bootError.code] && typeof HOST.retry === 'function' ? 'boot-retry' : null, 'เชื่อม LINE ไม่สำเร็จ');
     if (ui.pageError) { var k = api.errorKind(ui.pageError); return stateFrame(k === 'invalid' ? 'error' : k, ui.pageError.message); }
     if (ui.loading) return stateFrame('loading');
+    // QA-66: ดูได้อย่างเดียว + เปลี่ยนไปหน้าที่ยังไม่ได้โหลด → ไม่ยิงคำขอ บอกตรง ๆ (ไม่ขึ้น "ยังไม่มีรายการ" ที่ผิด)
+    if (readOnly() && !ui.page[{ expenses: 'exp' }[r] || r]) return stateFrame('error', 'หน้านี้ยังไม่ได้โหลด เพราะเชื่อม LINE ไม่สำเร็จ ตรวจสัญญาณเน็ตแล้วกด "ลองใหม่"', typeof HOST.retry === 'function' ? 'boot-retry' : null, 'ยังเปิดหน้านี้ไม่ได้');
     var pre = ui.preview === 'conflict' ? '<div class="banner conflict" role="alert"><span class="msg"><span class="tag">บันทึกชนกัน:</span> มีการแก้ไขจากอีกเครื่องพร้อมกัน ระบบโหลดข้อมูลล่าสุดแล้ว กรุณาตรวจแล้วลองอีกครั้ง (ตัวอย่าง)</span></div>' : '';
     return pre + ({ program: pageProgram, history: pageHistory, matching: pageMatching, table: pageTable, expenses: pageExpenses, members: pageMembers, register: pageRegister }[r])();
   }
@@ -830,6 +886,9 @@
         '<p class="big-line">' + (nums.length ? myGamesText(d.queue, nums) : me.status === 'playing' ? (d.myCourt && d.myCourt.status === 'playing' ? 'ยังไม่มีชื่อในเกมถัดไป' : 'กำลังเล่นอยู่') : 'ยังไม่มีชื่อในคิวล่วงหน้า') + '</p>' +
         (nums.length ? shuttleQueue(d.queue) + '<p class="small muted sb-hint">ลำดับอาจขยับเมื่อผู้จัดเรียกเกมหรือย้ายคิว</p>' : '') +
         (can('rest.self') ? restControl(me) : '') + '</section>';
+    } else if (ui.view.actor && ui.role !== 'organizer') {
+      // R3-AB (ผู้ใช้สั่ง): สมาชิกทุกคนดูโปรแกรมได้ — ไม่ได้ลงชื่อรอบนี้ (myStatus:null) = ดูอย่างเดียว ไม่มีการ์ดคิวของฉัน/ปุ่มพัก
+      h += '<p class="note view-only">คุณยังไม่ได้ลงชื่อรอบนี้ • ดูสนามและคิวได้อย่างเดียว</p>';
     }
     h += '<section aria-labelledby="ct-t">' + cardHead('ct-t', ROUTES.program.icon, 'สนาม', '<span class="small muted">แตะชื่อเพื่อดูชื่อเต็ม</span>', 'h2', 'sec-head') + '<div class="courts">' +
       d.courts.map(function (c) { return courtCard(c); }).join('') + '</div></section>';
@@ -2751,6 +2810,7 @@
     // แตะนอกเมนู ⋮ = ปิดเมนู
     if (ui.cash.menu && !e.target.closest('.sh-menu') && !(el && /^(sh|dr)-menu$/.test(el.getAttribute('data-act') || ''))) { ui.cash.menu = null; if (!el) { render(); return; } }
     if (!el || el.disabled) return;
+    if (readOnly() && CMD_ACTS[el.getAttribute('data-act')]) { e.preventDefault(); return; } // QA-66: ดูได้อย่างเดียว (ปุ่มที่ไม่ได้สร้างผ่าน btn ก็ไม่ส่ง)
     var h = H[el.getAttribute('data-act')];
     if (h) { e.preventDefault(); h(el, e); }
   });
@@ -2839,6 +2899,8 @@
   // QA-53/54 โหมดจริง: หยุดล็อกอินอัตโนมัติแล้ว → ไม่โหลดซ้ำเอง (ไม่ยิงเซิร์ฟเวอร์ทุก 20 วิ) จนกว่าผู้ใช้กด "ล็อกอินใหม่" ที่แถบด้านบน
   // (authStopped / AUTH_STOP_CODES ประกาศไว้ด้านบน) แถบสถานะแจ้งหยุด → วาดหน้าใหม่ให้กล่องข้อผิดพลาดซ้ำหายไป
   if (LIVE) HOST.onAuthStopped = function () { render(); };
+  // R3-AB: token ที่เก็บไว้เป็นของบัญชีอื่น (ตรวจหลัง liff.init) → ทิ้งข้อมูลบนจอทั้งหมด แล้วโหลดใหม่แบบเต็ม
+  if (LIVE) HOST.onAccountChanged = function () { ui.view = null; ui.page = {}; ui.role = 'player'; ui.banner = null; load(); };
   window.addEventListener('online', function () { if (!authStopped()) load({ silent: true, clearOffline: true }); });
   // กลับมาที่แอป (สลับจาก LINE/แอปอื่น) → โหลดสถานะล่าสุด
   document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible' && ui.view && !authStopped()) load({ silent: true }); });
@@ -2848,11 +2910,19 @@
   // โหมดจริง: หน้าแรกจาก ?page= / liff.state (doGet ส่งมา) เมื่อ URL ใน iframe ยังไม่มี #/หน้า — ไม่เปลี่ยน URL
   if (LIVE && !location.hash && HOST.initialRoute && ROUTES[HOST.initialRoute]) ui.route = HOST.initialRoute;
   if (LIVE && HOST.ready && typeof HOST.ready.then === 'function') {
-    // โหมดจริง: รอ LIFF พร้อม (ล็อกอินแล้ว) ก่อนโหลดข้อมูลครั้งแรก — ล้มเหลว = ข้อความไทยจาก liff-auth.js
+    // โหมดจริง: วาดโครงจอ (หัว + เมนู + โครงกำลังโหลด) ทันที แล้วโหลดข้อมูลเมื่อ LIFF พร้อม — ล้มเหลว = ข้อความไทยจาก liff-auth.js
+    // R3-AB: มี token ที่ยังใช้ได้ในแท็บนี้ (คำตัดสิน 62) → ยิง boot พร้อม liff.init ไม่รอ (ระหว่างรอ = จอโครงร่าง) — ไม่มีข้อมูลก๊วนเก็บในเครื่อง
     render();
-    HOST.ready.then(function () { load(); }, function (e) {
+    var started = false;
+    var startLoad = function () { if (started) return; started = true; load(); };
+    if (HOST.early) startLoad();
+    HOST.ready.then(startLoad, function (e) {
+      bootError = { ok: false, code: (e && e.code) || 'LIFF_INIT_FAILED', message: (e && e.messageTh) || 'ล็อกอิน LINE ไม่สำเร็จ ลองเปิดหน้านี้ใหม่' };
+      // QA-66 (คำตัดสิน 73): ข้อมูลจาก boot (token ในแท็บ) ขึ้นจอแล้ว → คงข้อมูล + แถบเตือน "ดูได้อย่างเดียว" ปุ่มคำสั่งปิด ไม่วนคำขอ
+      //   ยังไม่มีข้อมูลบนจอ (หรือหน้าจอเป็นข้อผิดพลาด) = กล่อง "เชื่อม LINE ไม่สำเร็จ" + ปุ่มลองใหม่ ตามเดิม
+      if (ui.view && !ui.loading && !ui.pageError) { liffReadOnly = true; ui.confirm = null; render(); return; }
       ui.loading = false;
-      bootError = ui.pageError = { ok: false, code: (e && e.code) || 'LIFF_INIT_FAILED', message: (e && e.messageTh) || 'ล็อกอิน LINE ไม่สำเร็จ ลองเปิดหน้านี้ใหม่' };
+      ui.pageError = bootError;
       render();
     });
   } else {

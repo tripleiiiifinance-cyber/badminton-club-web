@@ -56,18 +56,26 @@
     initTimeoutMs: cfg.liffTimeoutMs || undefined, // R3-AA ค่าเริ่ม 15 วินาที (liff-auth)
     onState: function (s) {
       // เริ่ม LIFF ไม่สำเร็จ: app.js แสดงข้อความในหน้าแล้ว (ไม่ซ้ำที่แถบนี้); กำลังไปล็อกอิน/หยุดล็อกอินอัตโนมัติ/ไม่ได้ token: แสดงที่แถบนี้
+      if (s.state === 'account-changed') {
+        // R3-AB: token ที่เก็บในแท็บเป็นของบัญชีอื่น → app.js ทิ้งข้อมูลบนจอ (หน่วยความจำ) และโหลดใหม่ด้วยบัญชีปัจจุบัน
+        var H0 = window.BadmintonUiHost;
+        if (H0 && typeof H0.onAccountChanged === 'function') { try { H0.onAccountChanged(); } catch (e) { /* ignore */ } }
+        return;
+      }
       if (s.state === 'redirecting') show(s.message);
-      else if (s.state === 'error' && s.stopped) {
-        show(s.message, true);
-        // คำตัดสินหัวหน้าทีม: แสดงที่แถบนี้อย่างเดียว → ให้ app.js วาดหน้าใหม่ (ซ่อนกล่องข้อผิดพลาดซ้ำ)
+      else if (s.state === 'error' && (s.stopped || s.code === 'NO_ID_TOKEN')) {
+        // QA-60: ไม่ได้ ID token (ไม่มีสิทธิ์ openid) = แถบนี้อย่างเดียว ไม่มีปุ่ม "ล็อกอินใหม่" (ล็อกอินใหม่ไม่ช่วย ต้องให้ผู้ดูแลแก้ตั้งค่า LIFF)
+        show(s.message, !!s.stopped);
+        // คำตัดสินหัวหน้าทีม: แสดงที่แถบนี้อย่างเดียว → ให้ app.js วาดหน้าใหม่ (ซ่อนกล่องข้อผิดพลาด/แถบเน็ตหลุดซ้ำ + ป้ายบทบาท)
         var H = window.BadmintonUiHost;
         if (H && typeof H.onAuthStopped === 'function') { try { H.onAuthStopped(); } catch (e) { /* ignore */ } }
       }
-      else if (s.state === 'error' && s.code === 'NO_ID_TOKEN') show(s.message);
       else if (s.state === 'ready') show('');
     }
   });
   // R3-AA: ตัวขนส่ง — 'fetch' (หน้า GitHub Pages: POST JSON ไป apiUrl = URL /exec) หรือ 'gas' (google.script.run ใน HtmlService เดิม)
+  // R3-AB: onUnauthenticated(res, token ที่ใช้, ลองใหม่แล้วหรือยัง) — token เก่าจากแท็บถูกปฏิเสธ = 'retry' (adapter ลองใหม่ครั้งเดียวด้วย token สด)
+  //   ไม่มีข้อมูลก๊วนเก็บในเครื่อง (ผู้ใช้สั่ง: ข้อมูลอยู่บน Google ชีตเท่านั้น) — เก็บเฉพาะ ID token ใน sessionStorage (คำตัดสิน 62)
   var gasOpts = { idToken: auth.idToken, onUnauthenticated: auth.onUnauthenticated };
   if (cfg.transport === 'fetch') {
     gasOpts.transport = 'fetch'; gasOpts.apiUrl = cfg.apiUrl || null;
@@ -79,6 +87,8 @@
     mode: 'gas', // = หน้าเว็บจริง (app.js LIVE) ทั้งสองตัวขนส่ง
     transport: cfg.transport === 'fetch' ? 'fetch' : 'gas',
     ready: auth.init(),
+    /** R3-AB: มี token ที่ยังใช้ได้จากการเปิดก่อนหน้าในแท็บนี้ → app.js โหลดข้อมูลพร้อม liff.init ได้ */
+    early: typeof auth.hasEarlyToken === 'function' && auth.hasEarlyToken(),
     isLeaving: auth.isLeaving,
     isStopped: auth.isStopped || function () { return false; },
     loginNow: auth.loginNow || function () { return false; },

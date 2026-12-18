@@ -25,6 +25,19 @@ var BadmintonApiAdapter = (function () {
   }
   var MIN = 60000, BKK = 7 * 3600000, QUEUE_MAX = 10;
   function clone(x) { return x == null ? x : JSON.parse(JSON.stringify(x)); }
+  /** ข้อความผิดพลาดบางคำสั่งของเซิร์ฟเวอร์มีชื่อสถานะภาษาอังกฤษ (เช่น "สถานะ ready") → แปลเป็นไทยก่อนถึงจอ (ไม่เปลี่ยนรหัส code) */
+  var STATUS_WORD_TH = { ready: 'พร้อมเล่น', resting: 'กำลังพัก', playing: 'กำลังเล่น', called: 'เรียกลงสนามแล้ว', registered: 'ลงชื่อแล้ว ยังไม่มา', left: 'กลับบ้านแล้ว',
+    queued: 'อยู่ในคิว', reserved: 'จองสนามแล้ว', proposed: 'รอยืนยัน', finished: 'จบแล้ว', cancelled: 'ยกเลิกแล้ว', draft: 'ยังไม่เช็คบิล', frozen: 'เช็คบิลแล้ว',
+    paid: 'จ่ายแล้ว', void: 'ยกเลิกแล้ว', pending: 'รอตรวจ', confirmed: 'ยืนยันแล้ว', rejected: 'ไม่ผ่าน' };
+  function thaiStatusText(t) {
+    return typeof t !== 'string' ? t : t.replace(/สถานะ\s*([A-Za-z_]+)/g, function (m, w) { var th = STATUS_WORD_TH[w.toLowerCase()]; return th ? 'สถานะ "' + th + '"' : m; });
+  }
+  function thaiStatusRes(r) {
+    if (!r || typeof r !== 'object' || r.ok !== false) return r;
+    if (typeof r.message === 'string') r.message = thaiStatusText(r.message);
+    if (Array.isArray(r.errors)) r.errors.forEach(function (e) { if (e && typeof e.message === 'string') e.message = thaiStatusText(e.message); });
+    return r;
+  }
   function dateKey(ms) { return new Date(ms + BKK).toISOString().slice(0, 10); }
 
   /** ป้ายสิทธิ์สำหรับซ่อน/แสดงปุ่มในหน้าจอเท่านั้น — เซิร์ฟเวอร์ตรวจทุกคำสั่งเอง (R2-4, R3-A, R3-B, R3-D) */
@@ -52,6 +65,7 @@ var BadmintonApiAdapter = (function () {
   var COND_LABEL = { mixed: 'เน้นตีคู่ผสม', heavy: 'เน้นตีเกมหนัก', control: 'เน้นตีคุม', controlled: 'เน้นให้คุม', like: 'ชอบตีกับ', dislike: 'ไม่ชอบตีกับ', ban: 'ข้อห้ามของผู้จัด', pairType: 'รูปแบบคู่' };
   var PAIR_LABEL = { MD: 'ชายคู่', WD: 'หญิงคู่', XD: 'คู่ผสม' };
 
+  var LOGIN_REQUIRED_TH = 'ยังล็อกอิน LINE ไม่สำเร็จ ปิดหน้านี้แล้วเปิดใหม่จากลิงก์ในกลุ่ม LINE (ถ้ายังไม่ได้ แจ้งผู้ดูแลก๊วน)';
   /** รหัสผิดพลาดของเซิร์ฟเวอร์ → ประเภทแถบแจ้ง + คำอธิบายไทย */
   var CODE_KIND = { NETWORK: 'offline', LOCK_BUSY: 'conflict', STALE_VERSION: 'conflict', STALE_QUEUE: 'conflict', STALE_STATUS: 'conflict', APPLY_CONFLICT: 'conflict',
     FORBIDDEN: 'forbidden', ORGANIZER_ONLY: 'forbidden', NOT_SESSION_ORGANIZER: 'forbidden', NOT_SESSION_MANAGER: 'forbidden', PRIVATE: 'forbidden', NOT_SELF: 'forbidden',
@@ -184,7 +198,9 @@ var BadmintonApiAdapter = (function () {
     LOCK_BUSY: 'ระบบกำลังบันทึกคำสั่งอื่น ลองใหม่อีกครั้ง', NETWORK: 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ (เน็ตหลุด) • ยังไม่ได้บันทึก',
     // R3-Y: แยกรหัสตัวตน — ยังไม่สมัคร (ไปหน้าสมัคร) / ยืนยันตัวตนไม่สำเร็จ (ล็อกอินใหม่)
     NOT_REGISTERED: 'ยังไม่ได้สมัครสมาชิก กรุณาสมัครก่อนใช้งาน', UNAUTHENTICATED: 'ยืนยันตัวตนกับ LINE ไม่สำเร็จ ปิดหน้านี้แล้วเปิดใหม่จาก LINE',
-    LOGIN_REQUIRED: 'ต้องล็อกอิน LINE ก่อน ระบบกำลังพาไปหน้าล็อกอิน',
+    // QA-60: ไม่มี token ในเครื่อง ≠ กำลังพาไปล็อกอิน (คำนั้นใช้เฉพาะตอน redirect จริง — liff-auth แสดงเอง)
+    LOGIN_REQUIRED: LOGIN_REQUIRED_TH,
+    ACCOUNT_CHANGED: 'บัญชี LINE ในเครื่องนี้เปลี่ยนไป คำสั่งนี้จึงยังไม่ถูกส่ง ตรวจแล้วกดใหม่อีกครั้ง',
     DUPLICATE_NICKNAME: DUP_NICK_TH,
     // R3-AA ตัวขนส่ง fetch (หน้า GitHub Pages): หมดเวลา / ตอบกลับผิดรูปแบบ / ไม่ได้ตั้งที่อยู่เซิร์ฟเวอร์
     TIMEOUT: 'เซิร์ฟเวอร์ตอบช้าเกินไป • ไม่แน่ใจว่าบันทึกแล้วหรือยัง กด "ลองอีกครั้ง" ได้ ระบบไม่บันทึกซ้ำ',
@@ -281,13 +297,13 @@ var BadmintonApiAdapter = (function () {
         // โหมดจริง: ไม่หน่วงเวลา/ไม่สุ่มชนกัน; ข้อผิดพลาดที่ไม่คาด (เช่นหน้าเว็บล่ม) = เน็ตหลุด ยังไม่บันทึก
         if (gas) {
           return Promise.resolve().then(function () { return sim.offline ? netError() : fn.apply(null, args); })
-            .then(function (r) { return clone(r); }, function () { return netError(); });
+            .then(function (r) { return thaiStatusRes(clone(r)); }, function () { return netError(); });
         }
         var d = delayRange[0] + Math.floor(random() * (delayRange[1] - delayRange[0] + 1));
         return Promise.resolve(sleep(sim.slow ? d * 6 : d)).then(function () {
           if (sim.offline) return netError();
           if (isMutation && sim.randomConflict && random() < 0.5) return { ok: false, code: 'STALE_VERSION', message: CODE_TH.STALE_VERSION, simulated: true };
-          return Promise.resolve(fn.apply(null, args)).then(clone);
+          return Promise.resolve(fn.apply(null, args)).then(function (r) { return thaiStatusRes(clone(r)); });
         });
       };
     }
@@ -303,7 +319,7 @@ var BadmintonApiAdapter = (function () {
     function read(name, actor, a1, a2) { return backend.read(name, authOf(actor), a1, a2); }
 
     // ---------------- R3-Y ตัวขนส่งโหมดจริง (google.script.run) — ทุกฟังก์ชันคืน Promise เสมอ ไม่ reject
-    var LOGIN_REQUIRED = { ok: false, code: 'LOGIN_REQUIRED', message: 'ต้องล็อกอิน LINE ก่อน ระบบกำลังพาไปหน้าล็อกอิน' };
+    var LOGIN_REQUIRED = { ok: false, code: 'LOGIN_REQUIRED', message: LOGIN_REQUIRED_TH };
     /** เรียกฟังก์ชันฝั่ง Apps Script: args = อาร์กิวเมนต์ตามลำดับ; สำเร็จ = ผลของเซิร์ฟเวอร์, ล้ม (เน็ต/สคริปต์ล่ม) = NETWORK
      *  R3-AA: gas.transport === 'fetch' → POST JSON ไป gas.apiUrl (หน้า GitHub Pages) แทน google.script.run — ผลเท่ากันทุกคำสั่ง/มุมมอง */
     function gasCall(fnName, args) {
@@ -383,17 +399,26 @@ var BadmintonApiAdapter = (function () {
       return p;
     }
 
-    function gasToken() {
-      return Promise.resolve().then(function () { return typeof gas.idToken === 'function' ? gas.idToken() : null; })
-        .then(function (t) { return typeof t === 'string' && t ? t : null; }, function () { return null; });
+    /** forWrite (QA-65): คำสั่ง/อัปโหลดสลิป/ดูรูปสลิป — liff-auth ไม่ใช้ token ในแท็บ รอ liff.init แล้วใช้ token ของบัญชีปัจจุบัน
+     *  liff-auth ปฏิเสธด้วย ACCOUNT_CHANGED (บัญชีเปลี่ยนระหว่างรอ) → คืน { denied } ให้ withToken ตอบรหัสนี้โดยไม่ส่งถึงเซิร์ฟเวอร์ */
+    function gasToken(forWrite) {
+      return Promise.resolve().then(function () { return typeof gas.idToken === 'function' ? gas.idToken(forWrite ? { forWrite: true } : undefined) : null; })
+        .then(function (t) { return typeof t === 'string' && t ? t : null; },
+          function (e) { return e && e.code === 'ACCOUNT_CHANGED' ? { denied: e } : null; });
     }
     /** ส่ง idToken LIFF ทุกครั้ง; ไม่มี token = LOGIN_REQUIRED (ไม่ส่งถึงเซิร์ฟเวอร์); เซิร์ฟเวอร์ตอบ UNAUTHENTICATED (token เสีย/หมดอายุ) → แจ้ง gas.onUnauthenticated (ล็อกอินใหม่)
      *  NOT_REGISTERED (token ผ่านแต่ยังไม่สมัคร) ไม่แจ้ง — หน้าจอพาไปหน้าสมัครเอง */
-    function withToken(fn) {
-      return gasToken().then(function (t) {
+    function withToken(fn, retried, forWrite) {
+      return gasToken(forWrite).then(function (t) {
+        if (t && t.denied) return { ok: false, code: 'ACCOUNT_CHANGED', message: t.denied.messageTh || 'บัญชี LINE ในเครื่องนี้เปลี่ยนไป คำสั่งนี้จึงยังไม่ถูกส่ง ตรวจแล้วกดใหม่อีกครั้ง' };
         if (!t) return clone(LOGIN_REQUIRED);
         return fn(t).then(function (res) {
-          if (res && res.code === 'UNAUTHENTICATED' && typeof gas.onUnauthenticated === 'function') { try { gas.onUnauthenticated(res); } catch (e) { /* ignore */ } }
+          if (res && res.code === 'UNAUTHENTICATED' && typeof gas.onUnauthenticated === 'function') {
+            var next = null;
+            try { next = gas.onUnauthenticated(res, t, !!retried); } catch (e) { next = null; }
+            // R3-AB: token ที่เก็บไว้ (ยิงก่อน liff.init) ถูกปฏิเสธ → ลองใหม่ครั้งเดียวด้วย token สด (commandId เดิม — เซิร์ฟเวอร์ปฏิเสธก่อนบันทึก)
+            if (next === 'retry' && !retried) return withToken(fn, true, forWrite);
+          }
           return res;
         });
       });
@@ -407,7 +432,35 @@ var BadmintonApiAdapter = (function () {
     function readP(name, actor, a1, a2) {
       if (!gas) return Promise.resolve(read(name, actor, a1, a2));
       var rest = argList([a1, a2]);
+      var hit = preloaded(name, rest);
+      if (hit) return Promise.resolve(hit);
       return withToken(function (t) { return gasCall('apiView', [name, [{ idToken: t }].concat(rest)]); });
+    }
+    /**
+     * R3-AB มุมมองรวม boot (docs/contracts.md R3-AB ข้อ 2): ผลแต่ละช่องเก็บในหน่วยความจำของหน้านี้ชั่วคราว (ไม่ลง storage)
+     * คีย์ = ชื่อมุมมอง + อาร์กิวเมนต์ชุดเดียวกับที่ readP ส่ง → หน้าที่ประกอบจากหลายมุมมองใช้ผลจาก boot โดยไม่ยิงซ้ำ
+     * ใช้ได้จนกว่า clearPreload() (app.js เรียกเมื่อโหลดหน้าเสร็จ) หรือเกิน PRELOAD_TTL_MS — คำสั่งใด ๆ (execute) ล้างทันที
+     */
+    var PRELOAD_TTL_MS = 20000, preload = { at: 0, map: {} };
+    function preKey(name, rest) { return name + '|' + stableJson(rest); }
+    function preloaded(name, rest) {
+      if (!preload.at || Date.now() - preload.at > PRELOAD_TTL_MS) return null;
+      var k = preKey(name, rest);
+      return Object.prototype.hasOwnProperty.call(preload.map, k) ? clone(preload.map[k]) : null;
+    }
+    function clearPreload() { preload = { at: 0, map: {} }; }
+    /** อาร์กิวเมนต์ที่เซิร์ฟเวอร์ใช้ประกอบแต่ละช่องของ boot (ตรงกับ commands.js svc.boot และ readP ในไฟล์นี้) */
+    function bootArgs(key, sid, o) {
+      var filter = o.scope === 'today' ? { sessionId: sid } : {};
+      switch (key) {
+        case 'programView': case 'matchingView': case 'queueDetail': case 'billsView': case 'cashierView': return [key, [sid]];
+        case 'historicalMatches': return [key, [{}]];
+        case 'historicalMatchesDay': return ['historicalMatches', [{ dateBkk: o.dateBkk }]];
+        case 'tableScore': return [key, [filter]];
+        case 'headToHead': return [key, [o.otherId, filter]];
+        case 'pendingLevels': case 'myProfile': return [key, []];
+        default: return null;
+      }
     }
     /** รหัสรอบปัจจุบัน: ต้นแบบรู้ตั้งแต่สร้าง; จริง = sessionInfo ของเซิร์ฟเวอร์ (จำไว้) */
     function sidP() {
@@ -436,11 +489,12 @@ var BadmintonApiAdapter = (function () {
         var sig = action + '|' + stableJson(payload);
         if (unsureCid[sig]) cid = unsureCid[sig];
         calls.push({ action: action, commandId: cid, payload: clone(payload), source: 'gas' });
-        return withToken(function (t) { return gasCall('apiExecute', [{ commandId: cid, auth: { idToken: t }, action: action, payload: payload }]); })
+        clearPreload(); // ข้อมูลจะเปลี่ยน — ห้ามใช้ผล boot เดิม
+        return withToken(function (t) { return gasCall('apiExecute', [{ commandId: cid, auth: { idToken: t }, action: action, payload: payload }]); }, false, true)
           .then(function (res) {
             var c = res && res.code;
             if (c === 'TIMEOUT' || c === 'NETWORK') unsureCid[sig] = cid;
-            else if (c !== 'LOGIN_REQUIRED' && c !== 'API_NOT_CONFIGURED') delete unsureCid[sig]; // ยังไม่ได้ส่ง = คงสถานะเดิม; ได้คำตอบแน่นอนจากเซิร์ฟเวอร์ = ล้าง
+            else if (c !== 'LOGIN_REQUIRED' && c !== 'API_NOT_CONFIGURED' && c !== 'ACCOUNT_CHANGED') delete unsureCid[sig]; // ยังไม่ได้ส่ง = คงสถานะเดิม; ได้คำตอบแน่นอนจากเซิร์ฟเวอร์ = ล้าง
             return res;
           });
       });
@@ -467,7 +521,7 @@ var BadmintonApiAdapter = (function () {
       if (gas) {
         if (sim.offline) return Promise.resolve({ ok: false, code: 'NETWORK', message: CODE_TH.NETWORK });
         calls.push({ action: 'uploadSlip', commandId: cid, payload: { billId: body.billId, mimeType: body.mimeType, base64Length: (body.dataBase64 || '').length }, source: 'gas' });
-        return withToken(function (t) { return gasCall('apiUploadSlip', [{ commandId: cid, auth: { idToken: t }, payload: body }]); });
+        return withToken(function (t) { return gasCall('apiUploadSlip', [{ commandId: cid, auth: { idToken: t }, payload: body }]); }, false, true);
       }
       return net(function () {
         calls.push({ action: 'uploadSlip', commandId: cid, auth: authOf(actor), payload: { billId: body.billId, mimeType: body.mimeType, base64Length: (body.dataBase64 || '').length }, source: 'web' });
@@ -484,7 +538,7 @@ var BadmintonApiAdapter = (function () {
       var body = { paymentId: payload && payload.paymentId };
       if (gas) {
         if (sim.offline) return Promise.resolve({ ok: false, code: 'NETWORK', message: CODE_TH.NETWORK });
-        return withToken(function (t) { return gasCall('apiSlipImage', [{ auth: { idToken: t }, payload: body }]); });
+        return withToken(function (t) { return gasCall('apiSlipImage', [{ auth: { idToken: t }, payload: body }]); }, false, true); // QA-65: ไม่ใช่ op:view — รอ liff.init
       }
       return net(function () { return backend.slipImage(authOf(actor), body); })();
     };
@@ -496,6 +550,40 @@ var BadmintonApiAdapter = (function () {
     api.session = net(function (actor) {
       return readP('sessionInfo', actor).then(function (r) { if (gas && r && r.ok && r.data && r.data.sessionId) SID = r.data.sessionId; return r; });
     });
+    /**
+     * R3-AB boot(actor, opts) — 1 คำขอแทน sessionInfo + มุมมองของหน้า (opts = { route, sessionId?, dateBkk?, scope?, otherId? })
+     * คืนผลรูปเดียวกับ api.session (sessionInfo) แล้วเก็บช่อง views ไว้ให้ api.pages.<หน้า> ใช้ทันที (ไม่ยิงซ้ำ)
+     * sessionInfo ไม่ผ่าน (NOT_REGISTERED/UNAUTHENTICATED/…) = คืนผลนั้นตรง ๆ; ต้นแบบ (ไม่มี gas) = เท่ากับ api.session
+     * เซิร์ฟเวอร์รุ่นเก่าที่ไม่รู้จัก boot (UNKNOWN_VIEW) = กลับไปใช้ sessionInfo ตามเดิม
+     */
+    // QA-64 (คำตัดสิน 72): นับรุ่นของ boot — คำตอบของ boot ที่ถูกแทนแล้ว (เช่น token บัญชีเก่าที่มาช้ากว่า) ไม่ทับ preload/SID
+    var bootGen = 0;
+    api.boot = net(function (actor, opts) {
+      if (!gas) return readP('sessionInfo', actor);
+      var o = {}; opts = opts || {};
+      ['route', 'sessionId', 'dateBkk', 'scope', 'otherId'].forEach(function (k) { if (typeof opts[k] === 'string' && opts[k]) o[k] = opts[k]; });
+      clearPreload();
+      var gen = ++bootGen;
+      function current() { return gen === bootGen; }
+      return readP('boot', actor, o).then(function (r) {
+        if (r && r.code === 'UNKNOWN_VIEW') {
+          if (!current()) return { ok: false, code: 'STALE_BOOT', stale: true };
+          return readP('sessionInfo', actor).then(function (x) { if (current() && x && x.ok && x.data && x.data.sessionId) SID = x.data.sessionId; return x; });
+        }
+        if (!r || !r.ok) return r;
+        var d = r.data || {}, si = d.sessionInfo || { ok: false, code: 'BAD_RESPONSE', message: 'เซิร์ฟเวอร์ตอบกลับไม่ถูกต้อง ลองใหม่อีกครั้ง' };
+        if (!si.ok) return si;
+        if (!current()) return { ok: false, code: 'STALE_BOOT', stale: true }; // มี boot ที่ใหม่กว่าแล้ว — ทิ้งผลนี้ (หน้าจอทิ้งด้วยลำดับ loadSeq)
+        var sid = d.sessionId || (si.data && (si.data.sessionId || (si.data.session && si.data.session.sessionId))) || null;
+        if (sid) SID = sid;
+        var map = {};
+        map[preKey('sessionInfo', [])] = si;
+        Object.keys(d.views || {}).forEach(function (k) { var a = bootArgs(k, sid, o); if (a) map[preKey(a[0], argList(a[1]))] = d.views[k]; });
+        preload = { at: Date.now(), map: map };
+        return si;
+      });
+    });
+    api.clearPreload = clearPreload;
     api.programView = net(function (actor) { return readS('programView', actor); });
     api.historicalMatches = net(function (actor, p) { return readP('historicalMatches', actor, p && p.dateBkk ? { dateBkk: p.dateBkk } : {}); });
     api.tableScore = net(function (actor, p) { return readS('tableScore', actor, function (s) { return readP('tableScore', actor, p && p.scope === 'today' ? { sessionId: s } : {}); }); });
@@ -962,7 +1050,7 @@ var BadmintonApiAdapter = (function () {
     DUPLICATE_TRANSREF: 'เลขอ้างอิงธุรกรรมนี้ถูกใช้ยืนยันไปแล้ว', BILL_NOT_OPEN: 'บิลถูกยกเลิกหรือไม่ได้เปิดรับชำระ'
   };
 
-  return { SLIP_REASON: SLIP_REASON, createAdapter: createAdapter, ROLE_ACTIONS: ROLE_ACTIONS, localCan: localCan, hints: hints, COND_LABEL: COND_LABEL, PAIR_LABEL: PAIR_LABEL,
+  return { SLIP_REASON: SLIP_REASON, createAdapter: createAdapter, thaiStatusText: thaiStatusText, ROLE_ACTIONS: ROLE_ACTIONS, localCan: localCan, hints: hints, COND_LABEL: COND_LABEL, PAIR_LABEL: PAIR_LABEL,
     describeError: describeError, userTerms: userTerms, errorKind: errorKind, COMMANDS: COMMANDS, slipUploadErrorText: slipUploadErrorText };
 })();
 
