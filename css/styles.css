@@ -153,6 +153,33 @@ main { max-width: 1240px; margin: 0 auto; padding: .75rem calc(.75rem + var(--sa
 }
 .lv-P { border-color: #8a5a00; } .lv-S { border-color: #1d4f9a; } .lv-N { border-color: var(--green); } .lv-BG { border-color: #7a7f8c; }
 .mid { color: var(--muted); font-size: .8rem; font-weight: 500; }
+/* R3-AD แขก: ป้ายเล็กต่อท้ายชื่อ (มีข้อความ ไม่ใช้สีอย่างเดียว) */
+.gtag { display: inline-block; vertical-align: .08em; margin-left: .15rem; padding: 0 .4rem; border-radius: 6px; font-size: .74rem; font-weight: 700; line-height: 1.5;
+  color: #5b2a86; background: #f3ebfb; border: 1px solid #b994dc; white-space: nowrap; }
+.b-guest { background: #f3ebfb; color: #5b2a86; border-color: #b994dc; }
+.b-guest::before { content: "G"; width: auto; height: auto; background: none; font-weight: 800; font-size: .7rem; }
+.guest-box { margin-top: .9rem; padding: .8rem; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); }
+.guest-box h3 { margin: 0 0 .3rem; font-size: 1rem; }
+.guest-box .field input, .guest-box .field select { width: 100%; min-height: 44px; }
+.guest-box .seg { margin: .5rem 0 .7rem; }
+.ar-lv select { min-height: 44px; max-width: 9rem; }
+.ar-guest .acts { flex-wrap: wrap; gap: .4rem; }
+/* R3-AF: เปิด/ปิดรอบ, ลงชื่อรอบ, ผู้จัดกดมาแล้วให้คนที่ยังไม่ลงชื่อ, รับชำระเงินสด/เงินโอน */
+.ses-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 .75rem; }
+.ses-open .field input, .ses-open .field select { width: 100%; min-height: 44px; }
+.reopen { margin-top: .9rem; padding-top: .75rem; border-top: 1px dashed var(--line); }
+.reopen .btn { min-height: 44px; }
+.join-row { margin: .5rem 0 .25rem; }
+.join-row .btn, .myq .btn-row .btn { min-height: 44px; }
+.arr-pick { margin-top: .9rem; padding-top: .75rem; border-top: 1px dashed var(--line); }
+.ap-row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.ap-sel { flex: 1 1 12rem; min-width: 0; } .ap-sel select { width: 100%; min-height: 44px; }
+.ap-lv select { min-height: 44px; }
+.ap-row .btn { min-height: 44px; }
+.mpay .seg { margin: .4rem 0 .5rem; }
+.mpay .seg button, .mpay .btn { min-height: 44px; }
+.pay-method { margin: .4rem 0 0; }
+@media (max-width: 420px) { .ses-grid { grid-template-columns: 1fr; } }
 
 /* ---------- หน้าสมาชิก ---------- */
 .hero { border-radius: 18px; padding: 1.1rem; border: 2px solid var(--line); background: var(--surface); box-shadow: var(--shadow); }
@@ -223,6 +250,19 @@ input[type="search"], input[type="text"], input[type="number"], input[type="date
 .prow .meta { font-size: .86rem; color: var(--muted); display: flex; flex-wrap: wrap; gap: .2rem .6rem; align-items: center; }
 .prow .acts { display: flex; gap: .35rem; flex-wrap: wrap; justify-content: flex-end; }
 .prow.is-rest { background: repeating-linear-gradient(-45deg, #fff, #fff 8px, #f4f4fb 8px, #f4f4fb 16px); }
+/* จัดการบทบาท (แอดมิน) — ชื่อไทยยาว/ป้ายหลายอันตัดบรรทัดได้ ปุ่มลงบรรทัดใหม่บนจอแคบ */
+.ra-tools { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: .5rem 0; }
+.ra-tools .ra-q { flex: 1 1 12rem; min-width: 0; }
+.ra-row .who b { overflow-wrap: anywhere; }
+.ra-chips { margin-top: .2rem; }
+.ra-chips .badge { white-space: normal; }
+.ra-row .ra-hint { flex-basis: 100%; text-align: right; }
+.note.ok { border-left-color: var(--green); }
+@media (max-width: 420px) {
+  .ra-row { grid-template-columns: minmax(0, 1fr); }
+  .ra-row .acts { justify-content: flex-start; }
+  .ra-row .ra-hint { text-align: left; }
+}
 
 /* ---------- เงิน ---------- */
 .lines { width: 100%; border-collapse: collapse; font-size: .92rem; }

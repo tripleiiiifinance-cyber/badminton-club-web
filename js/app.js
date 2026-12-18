@@ -32,7 +32,9 @@
   var CMD_ACTS = { rest: 1, arrive: 1, 'save-plan': 1, 'save-manual': 1, waive: 1, unwaive: 1, call: 1, start: 1, 'cancel-game': 1, result: 1, move: 1, remove: 1,
     'edit-save': 1, 'refill-ok': 1, 'pick-repl': 1, 'prefs-save': 1, shuttle: 1, 'sh-confirm': 1, 'sh-clear': 1, 'adj-ok': 1, 'refund-ok': 1, 'drink-ok': 1, 'dre-save': 1,
     'dr-void': 1, 'set-cashier': 1, 'dk-add': 1, 'dk-restore': 1, 'dk-save': 1, 'dk-remove': 1, freeze: 1, 'self-freeze': 1, 'freeze-m': 1, 'issue-extras': 1,
-    'pay-ok': 1, 'pay-no': 1, slip: 1, cslip: 1, 'slip-view': 1, 'save-price': 1, 'lv-ok': 1, 'register-dup-ok': 1, register: 1, 'modal-ok': 1 };
+    'pay-ok': 1, 'pay-no': 1, slip: 1, cslip: 1, 'slip-view': 1, 'save-price': 1, 'lv-ok': 1, 'register-dup-ok': 1, register: 1, 'modal-ok': 1,
+    'role-grant': 1, 'role-revoke': 1, 'guest-add': 1, 'guest-dup-ok': 1, mtype: 1,
+    'ses-open': 1, 'ses-close': 1, 'ses-reopen': 1, join: 1, unjoin: 1, 'pay-manual': 1, 'arrive-pick': 1 };
   var BOOT_RETRY = { LIFF_INIT_TIMEOUT: 1, LOGIN_REDIRECT_TIMEOUT: 1, LIFF_INIT_FAILED: 1, LIFF_SDK_MISSING: 1 };
   var MOCK = LIVE ? null : window.BadmintonLocalData;
   var SESSION_FALLBACK = MOCK ? MOCK.SESSION_ID : null;
@@ -142,7 +144,13 @@
       tab: CTAB_IDS[savedUi.cashTab] ? savedUi.cashTab : 'shuttle', billMember: '', billQ: '', billF: '' }, slipScenario: 'ok',
     // R3-X: รูปสลิปที่เลือกต่อบิล { file, url } และรหัสไฟล์ที่อัปโหลดสำเร็จแล้ว { file, ref } (ลองส่งใหม่ไม่อัปโหลดซ้ำ) — หน่วยความจำเท่านั้น
     slipPick: {}, slipUp: {}, slipView: null,
-    reg: { nickname: '', declaredLevel: '', mixedType: '', phone: '', errors: {} }, lvPick: {}
+    reg: { nickname: '', declaredLevel: '', mixedType: '', phone: '', memberType: 'member', errors: {} }, lvPick: {},
+    // จัดการบทบาท (แอดมิน): ค้นหา / ตัวกรอง / ข้อความหลังมอบหรือถอนสำเร็จ — หน่วยความจำเท่านั้น
+    roleQ: '', roleF: 'special', roleNote: '',
+    // R3-AD แขก (ผู้จัด): ฟอร์มเพิ่มแขกหน้างาน / แขก LINE ที่สมัครแล้ว + ระดับที่เลือกตอนกด "มาแล้ว" (arrLv) — หน่วยความจำเท่านั้น
+    guest: { open: false, mode: 'new', nickname: '', level: '', pick: '', pickLevel: '', err: '', dup: null }, arrLv: {},
+    // R3-AF: ฟอร์มเปิดรอบ (แอดมิน) / รอบที่เพิ่งปิดในแอปนี้ (เปิดกลับได้) / ข้อความหลังเปิดรอบ / ผู้จัดเลือกคนที่ยังไม่ลงชื่อ — หน่วยความจำเท่านั้น
+    ses: { date: '', courts: '4', note: '', err: '', reopen: null }, sesNote: '', arrPick: '', arrPickLv: ''
   };
   if (params.role && ROLE_LABEL[params.role]) ui.role = params.role;
   if (params.persona) ui.persona = params.persona;
@@ -225,8 +233,11 @@
     var m = memberMap()[id];
     if (!m) return esc(id);
     var t = m.dupName ? dupInfo(id) : null;
-    return '<span class="nm">' + esc(m.nickname) + '</span>' + (t ? ' <span class="mid">(' + esc(t.text) + ')</span>' : '');
+    return '<span class="nm">' + esc(m.nickname) + '</span>' + (t ? ' <span class="mid">(' + esc(t.text) + ')</span>' : '') + (isGuest(m) ? ' ' + GUEST_TAG : '');
   }
+  /** R3-AD: แขก (sessionInfo.members[].memberType) — ป้ายเล็กต่อท้ายชื่อทุกที่ (รายชื่อ/โปรแกรม/คิว) */
+  var GUEST_TAG = '<span class="gtag" title="แขก (คนนอกที่มาเล่น)">แขก</span>';
+  function isGuest(m) { return !!m && m.memberType === 'guest'; }
   function lv(code) { if (!code) return '<span class="lv">?</span>'; return '<span class="lv lv-' + esc(code.replace(/[+-]/g, '')) + '" title="ระดับมือ ' + esc(code) + '">' + esc(code) + '</span>'; }
   function badge(text, cls) { return '<span class="badge ' + cls + '">' + esc(text) + '</span>'; }
   function statusBadge(st, restPending) {
@@ -268,7 +279,12 @@
       return t;
     }
     if (r === 'expenses') return { exp: api.pages.expenses(a) };
-    if (r === 'members') return { members: api.pages.members(a) };
+    if (r === 'members') {
+      var mo = { members: api.pages.members(a) };
+      // จัดการบทบาท: แอดมินเท่านั้น (เซิร์ฟเวอร์ตรวจสิทธิ์ role.grant ซ้ำ) — ผู้จัดไม่ขอข้อมูลนี้
+      if (ui.role === 'admin' && typeof api.roleAdminView === 'function') mo.roles = api.roleAdminView(a);
+      return mo;
+    }
     if (r === 'register') return { register: api.pages.register(a) };
     return {};
   }
@@ -283,11 +299,15 @@
   }
   /** QA-64: ผลของการโหลดที่ถูกแทนแล้ว (มีการโหลดที่ใหม่กว่า เช่นบัญชีเปลี่ยน/สลับหน้าเร็ว) — ห้ามแก้ state ใด ๆ */
   var STALE = { ok: false, code: 'STALE_LOAD', stale: true };
-  function sessionView(a, seq) {
+  function sessionView(a, seq, useCache, lite) {
     if (LIVE) {
       // R3-AB: มุมมองรวม boot = 1 คำขอ (sessionInfo + มุมมองของหน้านี้) — pageRequest ด้านล่างได้ผลจากหน่วยความจำของ adapter ไม่ยิงซ้ำ
+      // R3-AC: สลับหน้า/ตัวกรอง (useCache) และผล boot+prefetch ยังใช้ได้ → sessionInfo จากหน่วยความจำ (0 คำขอ); อัปเดตเงียบ/ลองใหม่/หลังคำสั่ง = boot ใหม่เสมอ
       var bootOpts = { route: ui.route, dateBkk: ui.route === 'history' ? ui.hist.date : null, scope: ui.route === 'table' ? ui.tb.scope : null, otherId: ui.route === 'table' ? ui.tb.other || null : null };
-      return (typeof api.boot === 'function' ? api.boot(a, bootOpts) : api.session(a)).then(function (res) {
+      // (101) อัปเดตเงียบทุก 20 วิ = ขอแค่หน้าปัจจุบัน (ไม่ขอ prefetch — ลดข้อมูลบนเน็ตมือถือ) adapter อัปเดตเฉพาะช่องของหน้านั้นใน map เดิม
+      if (lite) bootOpts.prefetch = false;
+      var cached = !!useCache && typeof api.hasPreload === 'function' && api.hasPreload();
+      return (cached ? api.session(a) : typeof api.boot === 'function' ? api.boot(a, bootOpts) : api.session(a)).then(function (res) {
         // QA-64 (คำตัดสิน 72): คำตอบของ token/บัญชีเก่าที่มาช้ากว่า → ทิ้งก่อนแตะ ui.role / ui.page / ui.route
         if (seq != null && seq !== loadSeq) return STALE;
         if (res && res.stale) return STALE;
@@ -306,7 +326,7 @@
         var role = liveRole(d.actor);
         if (ui.role !== role) { ui.role = role; ui.page = {}; }
         return { ok: true, data: { session: { sessionId: d.sessionId || ss.sessionId, label: ss.label != null ? ss.label : d.label, billsFrozenAt: ss.billsFrozenAt || d.billsFrozenAt || null,
-          version: ss.version != null ? ss.version : null, cashier: ss.cashier || null }, members: d.members, actor: d.actor, me: d.me,
+          version: ss.version != null ? ss.version : null, cashier: ss.cashier || null, date: ss.date || null, status: ss.status || null }, lastClosed: d.lastClosedSession || null, members: d.members, actor: d.actor, me: d.me,
           menus: d.menus, permissions: api.hints(d.actor), now: d.now || Date.now() } };
       });
     }
@@ -319,7 +339,7 @@
       // เซิร์ฟเวอร์ส่งข้อมูลรอบใน d.session (version, cashier — R3-M Q14); รูปแบบเดิมอยู่ที่ระดับบนสุด
       var ss = d.session || {};
       return { ok: true, data: { session: { sessionId: d.sessionId || ss.sessionId, label: ss.label != null ? ss.label : d.label, billsFrozenAt: ss.billsFrozenAt || d.billsFrozenAt || null,
-        version: ss.version != null ? ss.version : null, cashier: ss.cashier || null }, members: d.members, actor: d.actor, me: d.me,
+        version: ss.version != null ? ss.version : null, cashier: ss.cashier || null, date: ss.date || null, status: ss.status || null }, lastClosed: d.lastClosedSession || null, members: d.members, actor: d.actor, me: d.me,
         menus: d.menus, permissions: api.hints(d.actor), now: d.now } };
     });
   }
@@ -330,22 +350,27 @@
     if (bootError) { ui.loading = false; ui.refreshing = false; if (!readOnly()) ui.pageError = bootError; render(); return Promise.resolve(); }
     var seq = ++loadSeq;
     window.__appIdle = false; // ให้ตัวจับภาพรอจนโหลดเสร็จ (รวมการอัปเดตเงียบ)
-    if (!opt2.silent) { ui.loading = true; ui.pageError = null; ui.animate = true; render(); } else { ui.refreshing = true; paintRefreshing(); }
+    // R3-AC: สลับหน้าจากผลในหน่วยความจำ = ไม่แสดงโครงกำลังโหลด (ไม่มีคำขอ จอเปลี่ยนทันที)
+    var fast = LIVE && !!opt2.cache && typeof api.hasPreload === 'function' && api.hasPreload();
+    // (ตั้ง loading ไว้แต่ไม่วาด — ถ้ามีการวาดระหว่างรอมุมมองที่ไม่ได้ prefetch จะเห็นโครงกำลังโหลด ไม่ใช่ข้อมูลของหน้าเดิม)
+    if (fast) { if (!opt2.silent) { ui.loading = true; ui.pageError = null; ui.animate = true; } }
+    else if (!opt2.silent) { ui.loading = true; ui.pageError = null; ui.animate = true; render(); } else { ui.refreshing = true; paintRefreshing(); }
     var a = actor();
-    return sessionView(a, seq).then(function (res) {
+    return sessionView(a, seq, opt2.cache, opt2.lite).then(function (res) {
       if (seq !== loadSeq || res.stale) return [STALE, null]; // QA-64: ถูกแทนแล้ว — ไม่ตั้ง ui.view
       if (!res.ok) return [res, null];
       ui.view = res.data;
       if (ROUTES[ui.route].roles.indexOf(ui.role) === -1) return [res, null]; // ไม่ขอข้อมูลหน้าที่ไม่มีสิทธิ์
       // R3-AB: ยังไม่สมัคร = ฟอร์มสมัครว่างทันที (เซิร์ฟเวอร์ตอบ NOT_REGISTERED แล้ว ไม่ต้องถาม myProfile ซ้ำ)
       if (LIVE && ui.role === 'newcomer' && ui.route === 'register') return [res, { register: { ok: false, code: 'NOT_REGISTERED' } }];
+      if (noSession() && NEEDS_SID[ui.route]) return [res, {}]; // R3-AF: ยังไม่มีรอบเปิด → หน้าที่ต้องมีรอบไม่ขอข้อมูล (จอชวนแอดมินเปิดรอบ)
       var req = pageRequest(LIVE ? actor() : a), keys = Object.keys(req); // โหมดจริง: รู้ memberId หลัง sessionInfo (ผลจาก boot ในหน่วยความจำ)
       return Promise.all(keys.map(function (k) { return req[k]; })).then(function (vals) {
         var o = {}; keys.forEach(function (k, i) { o[k] = vals[i]; }); return [res, o];
       });
     }).then(function (pair) {
       if (seq !== loadSeq) return; // QA-64: การโหลดที่ถูกแทนไม่ล้าง preload ของการโหลดใหม่ และไม่แก้จอ
-      if (LIVE && typeof api.clearPreload === 'function') api.clearPreload(); // ผล boot ใช้ครั้งเดียวต่อการโหลด
+      // R3-AC: ไม่ล้างผล boot หลังโหลดเสร็จแล้ว — สลับหน้า/ตัวกรองใช้ผล prefetch ในหน่วยความจำ (adapter ล้างเองเมื่อมีคำสั่งเขียน/boot ใหม่/หมดอายุ)
       var res = pair[0], extra = pair[1];
       ui.loading = false; ui.refreshing = false;
       // R3-AB: เริ่มพร้อม liff.init แล้ว LIFF ล้มเหลวระหว่างรอ → ข้อความเชื่อม LINE ไม่สำเร็จ (ไม่ทับด้วยข้อมูล)
@@ -354,6 +379,13 @@
       if (bootError && !readOnly() && res.ok && ui.role !== 'newcomer' && ui.pageError === bootError) { liffReadOnly = true; ui.confirm = null; ui.banner = null; }
       else if (bootError) { if (!readOnly()) ui.pageError = bootError; render(); return; } // QA-66: ดูได้อย่างเดียว = คงข้อมูลบนจอ
       if (!res.ok) {
+        // คำตัดสิน (114): ชีตยังไม่อัปเดตตามรุ่นระบบ → ข้อความไทยของเซิร์ฟเวอร์ ไม่ใช่ "เน็ตหลุด"
+        if (res.code === 'SCHEMA_OUTDATED') {
+          res = Object.assign({}, res, { message: api.schemaOutdatedText(res) });
+          if (!opt2.silent || !ui.view) ui.pageError = res;
+          else ui.banner = { kind: 'invalid', tag: 'ระบบยังไม่พร้อม', message: res.message, retry: function () { return load({ silent: true }); } };
+          render(); return;
+        }
         // QA-60: ยืนยันตัวตนไม่ได้ + หยุดแล้ว → หน้าว่าง (ข้อความที่แถบสถานะด้านบน) ไม่ใช่แถบ "เน็ตหลุด" แม้เป็นการอัปเดตเงียบ
         if (authStopRes(res)) { ui.pageError = res; ui.banner = null; }
         else if (!opt2.silent || !ui.view) ui.pageError = res;
@@ -365,6 +397,7 @@
         Object.keys(extra || {}).forEach(function (k) {
           if (extra[k] && extra[k].ok) ui.page[k] = extra[k].data;
           else if (k === 'register' && extra[k] && (extra[k].code === 'NOT_REGISTERED' || extra[k].registered === false || (extra[k].data && extra[k].data.registered === false))) ui.page.register = { registered: false }; // ยังไม่สมัคร = แสดงฟอร์ม
+          else if (k === 'roles') ui.page.rolesErr = extra[k] || { ok: false, code: 'BAD_RESPONSE' }; // เซิร์ฟเวอร์ยังไม่มีมุมมองบทบาท/อ่านไม่สำเร็จ = มอบได้อย่างเดียว ไม่ทำให้ทั้งหน้าผิดพลาด
           else if (k !== 'prefs') ui.pageError = extra[k];
         });
         if (ui.page.prefs && (!ui.prefsForm || ui.prefsForm.memberId !== ui.page.prefs.memberId || opt2.resetPrefs)) ui.prefsForm = prefsToForm(ui.page.prefs);
@@ -592,7 +625,7 @@
         // QA-60: หยุดเพราะยืนยันตัวตนไม่ได้ (เช่นไม่มีสิทธิ์ openid) = ยังไม่รู้ตัวตนเช่นกัน → ไม่แสดงป้ายบทบาท/ลิงก์ผู้จัด
         // QA-66: ดูได้อย่างเดียว = ข้อมูล (และตัวตนที่เซิร์ฟเวอร์ตรวจ token แล้ว) ยังอยู่บนจอ → คงป้ายบทบาท
         ((bootError && !readOnly()) || authBlank() || !ui.view ? '' : '<span class="role-now">' + esc(ROLE_LABEL[ui.role]) + (who ? ' • ' + esc(who) : '') + '</span>') +
-        (!authBlank() && can('level.confirm') ? '<a class="hdr-link" href="#/members">' + (isAdmin() ? 'ระดับมือ / คนเก็บเงิน' : 'ยืนยันระดับมือ') + '</a>' : '') +
+        (!authBlank() && can('level.confirm') ? '<a class="hdr-link" href="#/members">' + (isAdmin() ? 'ระดับมือ / บทบาท' : 'ยืนยันระดับมือ') + '</a>' : '') +
         '</header></div>';
     }
     var sim = api.devtools.getSimulation();
@@ -601,7 +634,7 @@
     return '<div class="appheader"><header class="topbar">' +
       '<span class="brand">ก๊วนแบด 4 สนาม</span><span class="test-badge">ข้อมูลทดสอบ</span>' +
       '<span class="role-now">' + esc(ROLE_LABEL[ui.role]) + (who ? ' • ' + esc(who) : '') + '</span>' +
-      (can('level.confirm') ? '<a class="hdr-link" href="#/members">' + (isAdmin() ? 'ระดับมือ / คนเก็บเงิน' : 'ยืนยันระดับมือ') + '</a>' : '') +
+      (can('level.confirm') ? '<a class="hdr-link" href="#/members">' + (isAdmin() ? 'ระดับมือ / บทบาท' : 'ยืนยันระดับมือ') + '</a>' : '') +
       '</header>' +
       '<details class="devbar"' + (ui.devOpen ? ' open' : '') + ' id="devbar"><summary>เครื่องมือทดสอบ: สลับบทบาท / จำลองเน็ตหลุด / บันทึกชนกัน</summary><div class="devgrid">' +
       '<label>บทบาท<select data-model="role">' + Object.keys(ROLE_LABEL).map(function (r) { return opt(r, ROLE_LABEL[r], ui.role === r); }).join('') + '</select></label>' +
@@ -694,6 +727,7 @@
     // QA-66: ดูได้อย่างเดียว + เปลี่ยนไปหน้าที่ยังไม่ได้โหลด → ไม่ยิงคำขอ บอกตรง ๆ (ไม่ขึ้น "ยังไม่มีรายการ" ที่ผิด)
     if (readOnly() && !ui.page[{ expenses: 'exp' }[r] || r]) return stateFrame('error', 'หน้านี้ยังไม่ได้โหลด เพราะเชื่อม LINE ไม่สำเร็จ ตรวจสัญญาณเน็ตแล้วกด "ลองใหม่"', typeof HOST.retry === 'function' ? 'boot-retry' : null, 'ยังเปิดหน้านี้ไม่ได้');
     var pre = ui.preview === 'conflict' ? '<div class="banner conflict" role="alert"><span class="msg"><span class="tag">บันทึกชนกัน:</span> มีการแก้ไขจากอีกเครื่องพร้อมกัน ระบบโหลดข้อมูลล่าสุดแล้ว กรุณาตรวจแล้วลองอีกครั้ง (ตัวอย่าง)</span></div>' : '';
+    if (noSession() && NEEDS_SID[r]) return pre + noSessionPage(); // R3-AF
     return pre + ({ program: pageProgram, history: pageHistory, matching: pageMatching, table: pageTable, expenses: pageExpenses, members: pageMembers, register: pageRegister }[r])();
   }
   function render() {
@@ -893,11 +927,51 @@
     var seqs = (queue || []).filter(function (x) { return x.isMine && x.gameSeq != null && x.gameSeq !== ''; }).map(function (x) { return String(x.gameSeq); });
     return seqs.length ? 'เกมของคุณ: เกมส์ ' + seqs.join(', ') : 'คิวของฉัน ' + nums.join(', ');
   }
+  // ---------------- R3-AF: เปิด/ปิดรอบ (แอดมิน) + ลงชื่อรอบ (สมาชิก/แขก LINE) ----------------
+  var NEEDS_SID = { program: 1, matching: 1, expenses: 1 };
+  /** ไม่มีรอบ open (sessionInfo.session = null) — ต้นแบบมีรอบเสมอ */
+  function noSession() { return !!(ui.view && ui.view.session && !ui.view.session.sessionId && ui.role !== 'newcomer'); }
+  function todayBkk() { return new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10); }
+  function thDate(d) { try { return d ? dayShort.format(new Date(d + 'T00:00:00+07:00')) : ''; } catch (e) { return d || ''; } }
+  var PRICES_FROM_TH = { club: 'ราคาใช้ค่าตั้งล่าสุดของก๊วน', previousSession: 'ราคาคัดจากรอบก่อน', none: 'ยังไม่มีราคา (ให้คนเก็บเงินตั้งราคาก่อนเช็คบิล)' };
+  function noSessionPage() {
+    if (!isAdmin()) {
+      return '<section class="card no-ses" aria-labelledby="ns-t">' + cardHead('ns-t', 'calendar', 'ยังไม่มีรอบเปิด') +
+        '<p>ตอนนี้ยังไม่มีรอบนัดที่เปิดอยู่ • รอแอดมินเปิดรอบ แล้วกลับมาลงชื่อที่หน้านี้</p>' +
+        '<p class="small muted">ระหว่างนี้ดูผลเกมย้อนหลังและตารางคะแนนได้ตามปกติ</p></section>';
+    }
+    var f = ui.ses, h = '<section class="card no-ses ses-open" aria-labelledby="ns-t">' + cardHead('ns-t', 'calendar', 'ยังไม่มีรอบเปิด • เปิดรอบใหม่') +
+      '<p class="small muted">เปิดได้ทีละ 1 รอบ • สมาชิกลงชื่อรอบได้หลังเปิด • มอบผู้จัดของรอบได้ที่หน้า "ระดับมือ / บทบาท"</p>';
+    if (ui.sesNote) h += '<p class="note ok" role="status">' + esc(ui.sesNote) + '</p>';
+    h += '<div class="ses-grid"><label class="field"><span>วันที่ของรอบ *</span><input type="date" data-model="ses.date" value="' + esc(f.date || todayBkk()) + '"></label>' +
+      '<label class="field"><span>จำนวนสนาม</span><select data-model="ses.courts">' + [4, 3, 2, 1].map(function (n) { return opt(String(n), n + ' สนาม', String(f.courts || '4') === String(n)); }).join('') + '</select></label></div>' +
+      '<label class="field"><span>หมายเหตุ (ไม่บังคับ)</span><input type="text" maxlength="200" data-model="ses.note" placeholder="เช่น สนามเดิม 19:00–22:00" value="' + esc(f.note || '') + '"></label>' +
+      (f.err ? '<p class="field-err" role="alert">' + esc(f.err) + '</p>' : '') +
+      '<div class="btn-row">' + btn('เปิดรอบ', 'ses-open', { cls: 'primary', key: 'session' }) + '</div>';
+    // เปิดรอบอีกครั้ง — QA-72: ใช้ sessionInfo.lastClosedSession จากเซิร์ฟเวอร์เป็นหลัก (ไม่จำรอบที่ปิดไว้ในเครื่อง เพราะเครื่องอื่นอาจเปิด/ปิดรอบไปแล้ว)
+    // ไม่มีค่าจากเซิร์ฟเวอร์ → วันที่ที่เซิร์ฟเวอร์เพิ่งตอบว่ามีรอบแล้ว (SESSION_EXISTS) เท่านั้น; เซิร์ฟเวอร์ตรวจ NOT_LATEST_SESSION เองอีกชั้น
+    var lc = ui.view.lastClosed && ui.view.lastClosed.sessionId ? { sessionId: ui.view.lastClosed.sessionId, date: ui.view.lastClosed.date || ui.view.lastClosed.sessionId.replace(/^S/, '') } : null;
+    var re = lc || f.reopen;
+    if (re) h += '<div class="reopen"><p class="small">รอบวันที่ ' + esc(thDate(re.date) || re.date) + ' ปิดไปแล้ว • ถ้าปิดผิด เปิดกลับได้ (ข้อมูลเกมและบิลอยู่ครบ)</p>' +
+      btn('เปิดรอบ ' + (thDate(re.date) || re.date) + ' อีกครั้ง', 'ses-reopen', { cls: 'sm', key: 'session', data: { s: re.sessionId, d: re.date } }) + '</div>';
+    return h + '</section>';
+  }
+  /** แอดมิน: แถบรอบที่เปิดอยู่ + ปุ่มปิดรอบ (หน้าโปรแกรม) */
+  function sessionAdminCard() {
+    var s = ui.view.session || {};
+    return '<section class="card ses-admin" aria-labelledby="sa-t">' + cardHead('sa-t', 'calendar', 'รอบที่เปิดอยู่', '<span class="small muted">' + esc(thDate(s.date) || s.label || '') + '</span>') +
+      (ui.sesNote ? '<p class="note ok" role="status">' + esc(ui.sesNote) + '</p>' : '') +
+      '<div class="btn-row">' + btn('ปิดรอบ', 'ses-close', { cls: 'sm danger', key: 'session', aria: 'ปิดรอบวันที่ ' + (thDate(s.date) || '') }) + '</div>' +
+      '<p class="small muted">ปิดรอบแล้ว คนเก็บเงินยังรับชำระ/ยืนยันสลิปของบิลเดิมได้ • เปิดกลับได้ถ้าปิดผิด</p></section>';
+  }
   function pageProgram() {
     var d = ui.page.program;
     if (!d) return stateFrame('empty');
     var h = '', me = d.myStatus ? { memberId: myId(), status: d.myStatus.status, restPending: d.myStatus.restPending } : null;
     function has(c, id) { return c.teamA.concat(c.teamB).some(function (p) { return p && p.memberId === id; }); }
+    if (isAdmin()) h += sessionAdminCard(); // R3-AF: แอดมินปิดรอบ (ยืนยันก่อน)
+    // R3-AF: ลงชื่อ/ยกเลิกลงชื่อของตนเอง (สมาชิกและแขกที่ล็อกอิน LINE) — เซิร์ฟเวอร์ตรวจสิทธิ์ session.join ซ้ำ
+    var joinable = !!(ui.view.actor && ui.view.session && ui.view.session.sessionId);
     if (ui.view.me && ui.view.me.levelStatus === 'pending') h += '<p class="note">ระดับมือของคุณรอผู้จัดหรือแอดมินยืนยัน • ยังไม่ถูกจัดลงเกมจนกว่าจะยืนยัน</p>';
     if (me) {
       var nums = d.myQueueNumbers || [];
@@ -909,10 +983,16 @@
         (!called && d.myCourt && d.myCourt.status === 'playing' ? '<p class="big-line">กำลังเล่น สนาม ' + d.myCourt.courtId + (d.myCourt.gameSeq != null ? ' • เกมส์ ' + d.myCourt.gameSeq : '') + '</p>' : '') +
         '<p class="big-line">' + (nums.length ? myGamesText(d.queue, nums) : me.status === 'playing' ? (d.myCourt && d.myCourt.status === 'playing' ? 'ยังไม่มีชื่อในเกมถัดไป' : 'กำลังเล่นอยู่') : 'ยังไม่มีชื่อในคิวล่วงหน้า') + '</p>' +
         (nums.length ? shuttleQueue(d.queue) + '<p class="small muted sb-hint">ลำดับอาจขยับเมื่อผู้จัดเรียกเกมหรือย้ายคิว</p>' : '') +
-        (can('rest.self') ? restControl(me) : '') + '</section>';
+        (can('rest.self') ? restControl(me) : '') +
+        (joinable && me.status === 'registered' ? '<p class="small muted">ลงชื่อแล้ว • รอผู้จัดกด "มาแล้ว" ที่สนามจึงเข้าคิว</p><div class="btn-row">' + btn('ยกเลิกลงชื่อ', 'unjoin', { cls: 'sm ghost', key: 'join' }) + '</div>' : '') +
+        (joinable && me.status === 'left' ? '<div class="btn-row">' + btn('ลงชื่อรอบนี้อีกครั้ง', 'join', { cls: 'sm', key: 'join' }) + '</div>' : '') + '</section>';
     } else if (ui.view.actor && ui.role !== 'organizer') {
       // R3-AB (ผู้ใช้สั่ง): สมาชิกทุกคนดูโปรแกรมได้ — ไม่ได้ลงชื่อรอบนี้ (myStatus:null) = ดูอย่างเดียว ไม่มีการ์ดคิวของฉัน/ปุ่มพัก
-      h += '<p class="note view-only">คุณยังไม่ได้ลงชื่อรอบนี้ • ดูสนามและคิวได้อย่างเดียว</p>';
+      h += '<p class="note view-only">คุณยังไม่ได้ลงชื่อรอบนี้ • ดูสนามและคิวได้อย่างเดียว</p>' +
+        (joinable ? '<div class="btn-row join-row">' + btn('ลงชื่อรอบนี้', 'join', { cls: 'primary', key: 'join' }) + '</div><p class="small muted">ลงชื่อแล้วรอผู้จัดกด "มาแล้ว" ที่สนามจึงเข้าคิว</p>' : '');
+    } else if (joinable && ui.role === 'organizer') {
+      // (112) ผู้จัดที่ไม่อยู่ในรายชื่อรอบ ลงชื่อเล่นเองได้ (ยกเลิกได้จากการ์ดคิวของฉัน)
+      h += '<div class="btn-row join-row">' + btn('ลงชื่อรอบนี้ (ลงเล่นเอง)', 'join', { cls: 'sm', key: 'join' }) + '</div>';
     }
     h += '<section aria-labelledby="ct-t">' + cardHead('ct-t', ROUTES.program.icon, 'สนาม', '<span class="small muted">แตะชื่อเพื่อดูชื่อเต็ม</span>', 'h2', 'sec-head') + '<div class="courts">' +
       d.courts.map(function (c) { return courtCard(c); }).join('') + '</div></section>';
@@ -1244,13 +1324,64 @@
       '<div class="btn-row">' + btn('บันทึกการแก้', 'edit-save', { cls: 'primary sm', key: 'q:' + q.gameId, disabled: !changed || e.slots.some(function (x) { return !x; }) }) +
       btn('ยกเลิก', 'edit-open', { cls: 'ghost sm', data: { g: q.gameId } }) + '</div></div>';
   }
+  function levelCodes() { return (L.LEVELS || []).map(function (x) { return x.code || x; }); }
+  /** R3-AD: แขกที่ระดับยังรอยืนยัน → เลือกระดับในแถวแล้วกด "มาแล้ว" = markArrived{level} คำสั่งเดียว (ผู้จัดกำหนดหน้างาน) */
+  function guestPending(id) { var m = memberMap()[id]; return isGuest(m) && m.levelStatus === 'pending'; }
   function arrivedSection(d, P) {
     var reg = d.players.filter(function (p) { return p.status === 'registered'; });
     var ready = d.players.filter(function (p) { return p.status === 'ready'; }).length;
+    var codes = levelCodes();
     return '<section class="card" aria-labelledby="ar-t">' + cardHead('ar-t', 'arrived', 'มาแล้ว') + '<p class="small muted">พร้อมเล่น ' + ready + ' คน • ผู้จัดเป็นคนกด "มาแล้ว" เมื่อเห็นตัวจริง</p>' +
       (reg.length ? '<ul class="plist">' + reg.map(function (p) {
-        return '<li class="prow"><div class="who">' + lv(p.level) + ' ' + nm(p.memberId) + '</div><div class="acts">' + btn('มาแล้ว', 'arrive', { cls: 'sm primary', key: 'arrive:' + p.memberId, data: { id: p.memberId } }) + '</div></li>';
-      }).join('') + '</ul>' : '<p class="muted">ทุกคนที่ลงชื่อมาถึงแล้ว</p>') + '</section>';
+        var gp = guestPending(p.memberId), pick = ui.arrLv[p.memberId] || '';
+        var sel = gp ? '<label class="ar-lv"><span class="sr-only">ระดับมือของแขก ' + esc(plainName(p.memberId)) + '</span><select data-model="arrLv.' + esc(p.memberId) + '" aria-describedby="arh-' + esc(p.memberId) + '">' +
+          opt('', 'เลือกระดับ', !pick) + codes.map(function (x) { return opt(x, x, pick === x); }).join('') + '</select></label>' : '';
+        return '<li class="prow' + (gp ? ' ar-guest' : '') + '"><div class="who">' + (gp ? '' : lv(p.level) + ' ') + nm(p.memberId) +
+          (gp ? '<div class="meta" id="arh-' + esc(p.memberId) + '">ระดับรอผู้จัดกำหนด' + (p.level ? ' • แจ้งไว้ ' + esc(p.level) : '') + ' • เลือกระดับแล้วกด "มาแล้ว"</div>' : '') + '</div>' +
+          '<div class="acts">' + sel + btn('มาแล้ว', 'arrive', { cls: 'sm primary', key: 'arrive:' + p.memberId, data: { id: p.memberId }, disabled: gp && !pick,
+            title: gp && !pick ? 'เลือกระดับมือของแขกก่อน' : '' }) + '</div></li>';
+      }).join('') + '</ul>' : '<p class="muted">ทุกคนที่ลงชื่อมาถึงแล้ว</p>') + arrivePicker(d) + guestBox(d) + '</section>';
+  }
+  /** R3-AF (97): ผู้จัดกด "มาแล้ว" ให้สมาชิกที่ยังไม่ลงชื่อ = ลงชื่อ + มาแล้วในคำสั่งเดียว (เลือกจากรายชื่อสมาชิก) */
+  function arrivePicker(d) {
+    var inS = {}; d.players.forEach(function (p) { inS[p.memberId] = 1; });
+    var rest = (ui.view.members || []).filter(function (m) { return !inS[m.memberId]; })
+      .sort(function (a, b) { return plainName(a.memberId).localeCompare(plainName(b.memberId), 'th'); });
+    if (!rest.length) return '';
+    var pick = ui.arrPick && !inS[ui.arrPick] ? ui.arrPick : '', gp = pick && guestPending(pick), codes = levelCodes();
+    return '<div class="arr-pick" role="group" aria-labelledby="ap-t"><p class="small" id="ap-t"><b>มาแล้วแต่ยังไม่ได้ลงชื่อ</b> • เลือกชื่อแล้วกด "มาแล้ว" (ลงชื่อให้ด้วย)</p><div class="ap-row">' +
+      '<label class="ap-sel"><span class="sr-only">เลือกสมาชิกที่มาถึงแต่ยังไม่ลงชื่อ</span><select data-model="arrPick">' + opt('', 'เลือกชื่อ (' + rest.length + ' คน)', !pick) +
+      rest.map(function (m) { return opt(m.memberId, plainName(m.memberId) + (isGuest(m) ? ' • แขก' : '') + (m.level ? ' • ' + m.level : m.levelStatus === 'pending' ? ' • ระดับรอยืนยัน' : ''), pick === m.memberId); }).join('') + '</select></label>' +
+      (gp ? '<label class="ap-lv"><span class="sr-only">ระดับมือของแขก</span><select data-model="arrPickLv">' + opt('', 'เลือกระดับ', !ui.arrPickLv) + codes.map(function (x) { return opt(x, x, ui.arrPickLv === x); }).join('') + '</select></label>' : '') +
+      btn('มาแล้ว', 'arrive-pick', { cls: 'sm primary', key: pick ? 'arrive:' + pick : 'arrive-pick', disabled: !pick || (gp && !ui.arrPickLv), title: gp && !ui.arrPickLv ? 'เลือกระดับมือของแขกก่อน' : '' }) + '</div></div>';
+  }
+  /** R3-AD: ผู้จัดเพิ่มแขก — แขกหน้างาน (ชื่อเล่น + ระดับ) หรือแขกที่สมัคร LINE แล้วแต่ยังไม่อยู่ในรอบ → addGuest (มาแล้ว = จัดคู่ได้ทันที) */
+  function guestBox(d) {
+    var g = ui.guest, codes = levelCodes();
+    if (!g.open) return '<div class="btn-row">' + btn('เพิ่มแขก', 'guest-open', { cls: 'sm', aria: 'เพิ่มแขก (คนนอกที่มาเล่น) เข้ารอบนี้' }) + '</div>';
+    var inSession = {}; d.players.forEach(function (p) { inSession[p.memberId] = 1; });
+    var lineGuests = (ui.view.members || []).filter(function (m) { return isGuest(m) && !inSession[m.memberId]; })
+      .sort(function (a, b) { return String(a.nickname).localeCompare(String(b.nickname), 'th'); });
+    var lvSel = function (model, cur) { return '<select data-model="' + model + '">' + opt('', 'เลือกระดับ', !cur) + codes.map(function (x) { return opt(x, x, cur === x); }).join('') + '</select>'; };
+    var h = '<div class="guest-box" role="group" aria-labelledby="gb-t"><h3 id="gb-t">เพิ่มแขก</h3>' +
+      '<p class="small muted">แขกคิดเงินเหมือนสมาชิก • ผู้จัดกำหนดระดับมือ • เพิ่มแล้ว = มาแล้ว พร้อมจัดลงเกมทันที</p>' +
+      (lineGuests.length ? seg('guest.mode', [['new', 'แขกหน้างาน'], ['line', 'แขกที่สมัคร LINE แล้ว ' + lineGuests.length]], g.mode) : '');
+    if (g.mode === 'line' && lineGuests.length) {
+      var pm = lineGuests.filter(function (m) { return m.memberId === g.pick; })[0], need = !!pm && pm.levelStatus === 'pending';
+      h += '<label class="field"><span>เลือกแขก</span><select data-model="guest.pick">' + opt('', 'เลือกชื่อ', !g.pick) + lineGuests.map(function (m) {
+        return opt(m.memberId, plainName(m.memberId) + (m.levelStatus === 'pending' ? ' (ระดับรอกำหนด)' : m.level ? ' • ' + m.level : ''), g.pick === m.memberId);
+      }).join('') + '</select></label>' +
+        '<label class="field"><span>ระดับมือ' + (need ? ' *' : ' (ไม่เลือก = ใช้ระดับเดิม)') + '</span>' + lvSel('guest.pickLevel', g.pickLevel) + '</label>';
+    } else {
+      h += '<label class="field"><span>ชื่อเล่นแขก *</span><input type="text" maxlength="20" autocomplete="off" data-model="guest.nickname" data-fk="guest-nick" value="' + esc(g.nickname) + '"' +
+        (g.dup ? ' aria-describedby="gb-dup" aria-invalid="true"' : '') + '></label>' +
+        (g.dup ? '<div class="dup-warn" id="gb-dup" role="alert"><p>' + esc(g.dup.message) + '</p><div class="btn-row">' +
+          btn('ใช้ชื่อนี้ต่อ', 'guest-dup-ok', { cls: 'sm', key: 'guest', aria: 'เพิ่มแขกชื่อ ' + g.nickname.trim() + ' ต่อ แม้ชื่อซ้ำ' }) +
+          '<span class="small muted">หรือแก้ชื่อแล้วกด "เพิ่มแขก"</span></div></div>' : '') +
+        '<label class="field"><span>ระดับมือ *</span>' + lvSel('guest.level', g.level) + '</label>';
+    }
+    if (g.err) h += '<p class="field-err" role="alert">' + esc(g.err) + '</p>';
+    return h + '<div class="btn-row">' + btn('เพิ่มแขก', 'guest-add', { cls: 'primary sm', key: 'guest' }) + btn('ยกเลิก', 'guest-close', { cls: 'ghost sm' }) + '</div></div>';
   }
   function playersSection(d, P) {
     var f = ui.mt.pfilter;
@@ -1555,8 +1686,28 @@
       (ex.length ? extraBlock(b, ex, byId, adj.length > 0) : '') +
       (adj.length ? adjustBlock(b, adj, byId, ex.length > 0) : '') +
       (others.length ? '<div class="note' + (blk || pend.length || pendD ? ' wait' : '') + '">' + others.map(esc).join('<br>') + '</div>' : '') +
+      payMethodLine(b.payment) + // R3-AF: รับชำระทาง เงินสด/เงินโอน/สลิป + ผู้รับ
       (b.payment && b.payment.ocrCheck && opts.showOcr ? '<p class="small"><b>ผลอ่านสลิป (' + (LIVE ? 'OCR' : 'OCR จำลอง') + ' — ไม่ใช่หลักฐานเงินเข้า)</b></p>' + ocrLine(b.payment.ocrCheck) : '') +
       (opts.extra || '') + '</article>';
+  }
+  var PAY_METHOD_TH = { cash: 'เงินสด', transfer: 'เงินโอน', slip: 'สลิปในแอป' };
+  function payMethodLine(p) {
+    if (!p || p.status !== 'paid' || !p.method || !PAY_METHOD_TH[p.method]) return '';
+    return '<p class="small pay-method">รับชำระทาง <b>' + esc(PAY_METHOD_TH[p.method]) + '</b>' + (p.verifiedBy ? ' • ผู้รับ ' + esc(plainName(p.verifiedBy)) : '') + '</p>';
+  }
+  /**
+   * R3-AF: คนเก็บเงินรับชำระหน้างาน (เงินสด / เงินโอน ไม่มีสลิปในแอป) — ยอด = ยอดค้างพอดี (เซิร์ฟเวอร์ตรวจ AMOUNT_MISMATCH)
+   * เลือกวิธีก่อน → ยืนยันในหน้าต่าง → recordManualPayment {billId, billVersion, amountSatang, method}
+   */
+  function manualPayBox(b) {
+    var due = outstanding(b), m = (ui.cash.payM || {})[b.billId] || '', k = 'mp:' + b.billId, name = plainName(b.memberId);
+    return '<div class="paybox mpay" role="group" aria-label="รับชำระของ ' + esc(name) + '"><p class="small"><b>รับชำระหน้างาน</b> • ยอดค้าง ' + baht(due) + '</p>' +
+      '<div class="seg" role="group" aria-label="วิธีรับเงิน">' + [['cash', 'เงินสด'], ['transfer', 'เงินโอน']].map(function (x) {
+        return '<button type="button" data-act="pay-m" data-b="' + esc(b.billId) + '" data-v="' + x[0] + '" aria-pressed="' + (m === x[0]) + '">' + x[1] + '</button>';
+      }).join('') + '</div>' +
+      '<div class="btn-row">' + btn(m ? 'รับ' + PAY_METHOD_TH[m] + ' ' + baht(due) : 'เลือกวิธีรับเงินก่อน', 'pay-manual', { cls: 'sm primary', key: k, disabled: !m,
+        data: { b: b.billId, v: b.billVersion, a: due, m: b.memberId }, aria: m ? 'บันทึกรับ' + PAY_METHOD_TH[m] + ' ' + baht(due) + ' จาก ' + name : '' }) + '</div>' +
+      '<p class="small muted">เงินโอน: ตรวจยอดเข้าในแอปธนาคารก่อนกด • สมาชิกยังส่งสลิปในแอปเองได้ตามเดิม</p></div>';
   }
   function sessionLabel(b) { return b.sessionId === sid() ? 'รอบนี้' : 'รอบ ' + b.sessionId.replace(/^S/, ''); }
   // ---------------- R3-T: เช็คบิลรายคน (สมาชิกเช็คของตนเอง / คนเก็บเงินเลือกรายคน) ----------------
@@ -2077,7 +2228,7 @@
           '<div class="btn-row">' + btn('ยืนยันรับเงิน', 'pay-ok', { cls: 'sm primary', key: k, data: { p: p.paymentId, v: p.version } }) + btn('ไม่ผ่าน', 'pay-no', { cls: 'sm danger', key: k, data: { p: p.paymentId, v: p.version } }) + '</div>' +
           '<p class="small muted">ตรวจยอดเข้าจริงในแอปธนาคารก่อนกดยืนยัน</p>' + slipLine(p, plainName(b.memberId)) + '</div>';
       } else if (b.status === 'frozen' && outstanding(b) > 0 && (!p || p.status === 'rejected' || p.status === 'paid')) {
-        x = cashierSlipBox(b);
+        x = manualPayBox(b) + cashierSlipBox(b);
       } else if (p && p.status === 'paid') {
         x = slipLine(p, plainName(b.memberId));
       }
@@ -2230,10 +2381,120 @@
       '<div class="btn-row">' + btn(icon(ICON.check) + '<span>ตั้งเป็นคนเก็บเงิน</span>', 'set-cashier', { html: true, cls: 'primary', key: 'set-cashier', disabled: !f || same,
         title: !f ? 'เลือกสมาชิกก่อน' : same ? 'เป็นคนเก็บเงินของรอบนี้อยู่แล้ว' : '' }) + '</div></section>';
   }
+  /**
+   * จัดการบทบาท (แอดมินเท่านั้น — เซิร์ฟเวอร์ตรวจ role.grant ทุกคำสั่ง)
+   *  ข้อมูล: roleAdminView (รายชื่อ + บทบาทพิเศษที่ active พร้อม roleId) — เซิร์ฟเวอร์ยังไม่มี = มอบได้อย่างเดียวจากรายชื่อสาธารณะ
+   *  มอบผู้จัด = grantRole{role:'organizer', sessionId: รอบปัจจุบัน} (ผู้จัดผูกรอบ — เซิร์ฟเวอร์บังคับ)
+   *  มอบคนเก็บเงิน = setSessionCashier (R3-M Q14: คนเก็บเงินของรอบ รอบละ 1 คน จำไว้รอบถัดไป)
+   *  ถอน = revokeRole{roleId} ทุกแถวของบทบาทนั้น (ถอนแอดมินปิดไว้ — ทำผ่านเจ้าของสคริปต์)
+   */
+  var ROLE_NAME = window.BadmintonApiAdapter.ROLE_TH_NAME || { admin: 'แอดมิน', organizer: 'ผู้จัด', cashier: 'คนเก็บเงิน', player: 'สมาชิก' };
+  /** ผลคำสั่งบทบาท: ข้อความผิดพลาดไทย (ข้อความเซิร์ฟเวอร์มีชื่อบทบาทอังกฤษ) — ไม่เปลี่ยน code */
+  function roleRes(res) { return res && res.ok === false ? Object.assign({}, res, { message: api.roleErrorText(res), errors: [] }) : res; }
+  /** ไม่สำเร็จแบบได้คำตอบแน่นอน (ไม่ใช่เน็ตหลุด/หมดเวลา) → โหลดรายชื่อ/บทบาทล่าสุด (เช่นถอนไปบางแถวแล้ว หรือถูกแก้จากอีกเครื่อง) */
+  function roleFail(res) {
+    if (res && res.code !== 'NETWORK' && res.code !== 'TIMEOUT' && api.errorKind(res) !== 'conflict') setTimeout(function () { load({ silent: true }); }, 0);
+    return false;
+  }
+  function roleWhen(r, curSid) {
+    if (r.role === 'admin') return '';
+    if (!r.sessionId) return 'ทุกรอบ';
+    if (r.sessionId === curSid) return 'รอบนี้';
+    return r.sessionDate ? 'รอบ ' + dayShort.format(keyToDate(r.sessionDate)) : 'รอบก่อน';
+  }
+  /** บทบาทของสมาชิก จัดกลุ่มตามชนิด: { organizer:[rows], cashier:[rows], admin:[rows] } */
+  function roleGroups(m) { var g = {}; (m.roles || []).forEach(function (r) { (g[r.role] = g[r.role] || []).push(r); }); return g; }
+  function roleAdminRows() {
+    var rv = ui.page.roles;
+    if (rv && rv.members) return { full: true, list: rv.members };
+    // เซิร์ฟเวอร์ยังไม่ส่งบทบาท: รายชื่อสาธารณะจาก sessionInfo (ไม่รู้บทบาทปัจจุบันของคนอื่น)
+    return { full: false, list: (ui.view.members || []).map(function (m) { return { memberId: m.memberId, nickname: m.nickname, levelStatus: m.levelStatus, memberType: m.memberType, hasLine: null, roles: null }; }) };
+  }
+  function roleAdminCard() {
+    var s = ui.view.session || {}, curSid = s.sessionId || null, me = myId(), R = roleAdminRows();
+    // ค่าเริ่ม = เฉพาะคนที่มีบทบาท (รายชื่อทั้งก๊วนยาวมากบนมือถือ) • พิมพ์ค้นหา = ค้นจากทุกคน (มอบให้คนที่ยังไม่มีบทบาท)
+    var q = normNick(ui.roleQ || ''), f = ui.roleF === 'guest' ? 'guest' : ui.roleF === 'all' || !R.full ? 'all' : 'special';
+    var list = R.list.slice().sort(function (a, b) { return plainName(a.memberId).localeCompare(plainName(b.memberId), 'th'); });
+    var withRole = R.full ? list.filter(function (m) { return (m.roles || []).length || m.cashierInherited; }) : [];
+    var guests = list.filter(isGuest); // R3-AD: ตัวกรองแขก (เปลี่ยนแขก↔สมาชิก)
+    var shown = q ? list.filter(function (m) { return normNick(plainName(m.memberId)).indexOf(q) !== -1; }) : f === 'special' ? withRole : f === 'guest' ? guests : list;
+    var err = ui.page.rolesErr, h = '<section class="card role-admin" aria-labelledby="ra-t">' + cardHead('ra-t', 'shield', 'จัดการบทบาท') +
+      '<p class="small muted">1 คน 1 บทบาทพิเศษ (ผู้จัด / คนเก็บเงิน / แอดมิน) • ผู้ถือบทบาทยังลงเล่นได้ • ผู้จัดมอบสำหรับรอบปัจจุบัน • คนเก็บเงินตั้งสำหรับรอบนี้และใช้ต่อรอบถัดไป • ต้องมีแอดมินอย่างน้อย 1 คน</p>' +
+      '<p class="note">คนที่ได้รับหรือถูกถอนบทบาท ต้องปิดแอปแล้วเปิดใหม่ จึงจะเห็นเมนูตามบทบาทใหม่</p>';
+    if (!R.full) {
+      h += '<p class="note wait" role="status">' + (err && err.code && err.code !== 'UNKNOWN_VIEW' ? esc(api.describeError(err)) + ' • ' : 'เซิร์ฟเวอร์รุ่นนี้ยังไม่ส่งรายการบทบาทปัจจุบัน • ') +
+        'มอบบทบาทได้ แต่ยังแสดงและถอนบทบาทเดิมจากหน้านี้ไม่ได้ (ถ้าขึ้นว่าถือบทบาทอื่นอยู่ ต้องถอนบทบาทเดิมก่อน)</p>';
+    }
+    if (ui.roleNote) h += '<p class="note ok" role="status">' + esc(ui.roleNote) + '</p>';
+    h += '<div class="ra-tools"><label class="ra-q"><span class="sr-only">ค้นหาชื่อสมาชิกทั้งก๊วน</span><input type="search" data-model="roleQ" data-fk="role-q" placeholder="ค้นหาชื่อเล่นเพื่อมอบบทบาท" autocomplete="off" value="' + esc(ui.roleQ || '') + '"></label>' +
+      (!q ? seg('roleF', (R.full ? [['special', 'มีบทบาท ' + withRole.length]] : []).concat([['guest', 'แขก ' + guests.length], ['all', 'ทั้งหมด ' + list.length]]), f) : '') + '</div>';
+    if (!shown.length) return h + stateFrame('empty', q ? 'ไม่พบชื่อที่ค้นหา' : f === 'guest' ? 'ยังไม่มีแขกในระบบ • ผู้จัดเพิ่มแขกได้ที่หน้าจัดคู่ หรือแขกสมัครผ่าน LINE' : 'ยังไม่มีสมาชิกที่ถือบทบาทพิเศษ • พิมพ์ชื่อในช่องค้นหาเพื่อมอบบทบาท') + '</section>';
+    // คำตัดสิน (113): นับ "แอดมินคนสุดท้าย" เฉพาะแอดมินที่ล็อกอิน LINE ได้ (hasLine) — เซิร์ฟเวอร์รุ่นเก่าที่ไม่ส่ง hasLine = นับทุกคนเหมือนเดิม
+    var lineKnown = list.some(function (m) { return typeof m.hasLine === 'boolean'; });
+    var admins = list.filter(function (m) { return (m.roles || []).some(function (r) { return r.role === 'admin'; }) && (!lineKnown || m.hasLine === true); }).length;
+    return h + '<ul class="plist role-list">' + shown.map(function (m) { return roleRow(m, R.full, curSid, me, s, admins, lineKnown); }).join('') + '</ul></section>';
+  }
+  function roleRow(m, full, curSid, me, s, adminCount, lineKnown) {
+    var name = plainName(m.memberId), key = 'role:' + m.memberId, g = full ? roleGroups(m) : {};
+    var chips = [];
+    if (full) {
+      if (g.admin) chips.push(badge('แอดมิน', 'b-ok'));
+      // รอบนี้ / ทุกรอบ แสดงแยก • รอบอื่นรวมเป็นป้ายเดียว "รอบอื่น N รอบ" (ไม่ให้ป้ายยาวเต็มจอมือถือ)
+      ['organizer', 'cashier'].forEach(function (k) {
+        var rows = g[k] || [], cls = k === 'organizer' ? 'b-play' : 'b-reserved';
+        var main = rows.filter(function (r) { return !r.sessionId || r.sessionId === curSid; }), older = rows.length - main.length;
+        main.forEach(function (r) { chips.push(badge(ROLE_NAME[k] + ' • ' + roleWhen(r, curSid), cls)); });
+        if (older === 1 && !main.length) chips.push(badge(ROLE_NAME[k] + ' • ' + roleWhen(rows.filter(function (r) { return main.indexOf(r) === -1; })[0], curSid), cls));
+        else if (older) chips.push(badge(ROLE_NAME[k] + ' • รอบอื่น ' + older + ' รอบ', cls));
+      });
+      if (m.cashierInherited) chips.push(badge('คนเก็บเงิน • ใช้คนเดิมจากรอบก่อน', 'b-muted'));
+      if (!chips.length && !isGuest(m)) chips.push(badge('สมาชิก', 'b-muted'));
+    }
+    if (isGuest(m)) chips.unshift(badge('แขก', 'b-guest'));
+    if (m.hasLine === false) chips.push(badge('ไม่มี LINE (เพิ่มหน้างาน)', 'b-muted'));
+    if (m.levelStatus === 'pending') chips.push(badge('รอยืนยันระดับมือ', 'b-warn'));
+    var acts = '';
+    // R3-AE: ตั้ง/ถอนแอดมินได้ (กันแอดมินคนสุดท้าย — เซิร์ฟเวอร์ตรวจ LAST_ADMIN ซ้ำ) • ถอนแอดมินของตนเองได้พร้อมคำเตือน • บทบาทอื่นของตนเองเปลี่ยนไม่ได้
+    // (113) ถอนคนนี้แล้วต้องเหลือแอดมินที่ล็อกอิน LINE ได้อย่างน้อย 1 คน (แอดมินที่ไม่มี LINE ไม่อยู่ในตัวนับ)
+    var selfCounts = !lineKnown || m.hasLine === true;
+    var lastAdmin = full && !!g.admin && adminCount - (selfCounts ? 1 : 0) < 1;
+    if (full && g.admin) {
+      acts = btn(m.memberId === me ? 'ถอนแอดมินของฉัน' : 'ถอนแอดมิน', 'role-revoke', { cls: 'sm danger', key: key, data: { m: m.memberId, r: 'admin' }, disabled: lastAdmin,
+        describedby: lastAdmin ? 'ra-last-' + m.memberId : '', aria: m.memberId === me ? 'ถอนบทบาทแอดมินของตนเอง' : 'ถอนบทบาทแอดมินของ ' + name }) +
+        (lastAdmin ? '<span class="small muted ra-hint" id="ra-last-' + esc(m.memberId) + '">' + (lineKnown ? 'แอดมินคนสุดท้ายที่ล็อกอิน LINE ได้ ถอนไม่ได้ (ต้องมีแอดมินที่ล็อกอิน LINE ได้อย่างน้อย 1 คน)' : 'แอดมินคนสุดท้าย ถอนไม่ได้ (ต้องมีแอดมินอย่างน้อย 1 คน)') + '</span>'
+          : m.memberId === me ? '<span class="small muted ra-hint">บัญชีของคุณ • ถอนแล้วจะเสียสิทธิ์แอดมินทันที</span>' : '');
+    }
+    else if (m.memberId === me) acts = '<span class="small muted">บัญชีของคุณ (เปลี่ยนบทบาทตนเองไม่ได้)</span>';
+    else {
+      var other = function (k) { return full && Object.keys(g).some(function (x) { return x !== k; }); };
+      var orgNow = full && (g.organizer || []).some(function (r) { return r.sessionId === curSid; });
+      var cashNow = full && ((g.cashier || []).some(function (r) { return r.sessionId === curSid || !r.sessionId; }) || (s.cashier && s.cashier.memberId === m.memberId && s.cashier.effective !== false));
+      var b = [];
+      if (full) ['organizer', 'cashier'].forEach(function (k) {
+        if (g[k]) b.push(btn('ถอน' + ROLE_NAME[k], 'role-revoke', { cls: 'sm danger', key: key, data: { m: m.memberId, r: k }, aria: 'ถอนบทบาท' + ROLE_NAME[k] + 'ของ ' + name }));
+      });
+      if (!orgNow && !other('organizer')) b.push(btn('มอบผู้จัด', 'role-grant', { cls: 'sm', key: key, data: { m: m.memberId, r: 'organizer' }, disabled: !curSid,
+        title: curSid ? '' : 'ยังไม่มีรอบนัดที่เปิดอยู่', aria: 'มอบบทบาทผู้จัดรอบนี้ให้ ' + name }));
+      if (!cashNow && !other('cashier')) b.push(btn('มอบคนเก็บเงิน', 'role-grant', { cls: 'sm', key: key, data: { m: m.memberId, r: 'cashier' }, disabled: !curSid || s.version == null,
+        title: curSid ? '' : 'ยังไม่มีรอบนัดที่เปิดอยู่', aria: 'ตั้ง ' + name + ' เป็นคนเก็บเงินของรอบ' }));
+      // คำตัดสิน (113): มอบแอดมินได้เฉพาะคนที่ล็อกอิน LINE ได้ (hasLine === true) — ไม่งั้นปุ่มปิดพร้อมเหตุผล; เซิร์ฟเวอร์ตรวจ ADMIN_NEEDS_LINE ซ้ำ
+      var noLine = m.hasLine !== true;
+      if (!other('admin')) b.push(btn('มอบแอดมิน', 'role-grant', { cls: 'sm', key: key, data: { m: m.memberId, r: 'admin' }, disabled: noLine, describedby: noLine ? 'ra-nl-' + m.memberId : '',
+        title: noLine ? 'ต้องล็อกอิน LINE ได้' : '', aria: 'มอบบทบาทแอดมินให้ ' + name }) +
+        (noLine ? '<span class="small muted ra-hint" id="ra-nl-' + esc(m.memberId) + '">มอบแอดมินไม่ได้: ต้องล็อกอิน LINE ได้</span>' : ''));
+      acts = b.join('');
+      if (full && Object.keys(g).length && !b.some(function (x) { return x.indexOf('role-grant') !== -1; })) acts += '<span class="small muted ra-hint">ถอนบทบาทเดิมก่อน จึงมอบบทบาทอื่นได้</span>';
+    }
+    // R3-AD: แอดมินเปลี่ยนแขก ↔ สมาชิก (setMemberType) — ไม่เกี่ยวกับบทบาทพิเศษ
+    acts += btn(isGuest(m) ? 'เปลี่ยนเป็นสมาชิก' : 'เปลี่ยนเป็นแขก', 'mtype', { cls: 'sm ghost', key: key, data: { m: m.memberId, t: isGuest(m) ? 'member' : 'guest' },
+      aria: 'เปลี่ยน ' + name + (isGuest(m) ? ' จากแขกเป็นสมาชิก' : ' เป็นแขก') });
+    return '<li class="prow ra-row" id="ra-' + esc(m.memberId) + '"><div class="who"><b>' + esc(name) + '</b>' + (chips.length ? '<div class="meta ra-chips">' + chips.join(' ') + '</div>' : '') + '</div>' +
+      '<div class="acts">' + acts + '</div></li>';
+  }
   function pageMembers() {
     var d = ui.page.members; if (!d) return stateFrame('empty');
     var lv = (L.LEVELS || []).map(function (x) { return x.code || x; });
-    var top = isAdmin() ? cashierAdminCard() : '';
+    var top = isAdmin() ? cashierAdminCard() + roleAdminCard() : '';
     if (!d.members.length) return top + '<section class="card">' + cardHead('', ROUTES.members.icon, 'ยืนยันระดับมือ') + stateFrame('empty', 'ไม่มีสมาชิกรอยืนยันระดับมือ') + '</section>';
     return top + '<section class="card">' + cardHead('', ROUTES.members.icon, 'ยืนยันระดับมือ ' + d.members.length + ' คน') + '<p class="small muted">สมาชิกใหม่ยังไม่ถูกจัดลงเกมจนกว่าจะยืนยัน • เบอร์แสดงเฉพาะเมื่อเซิร์ฟเวอร์ให้สิทธิ์</p><ul class="plist">' +
       d.members.map(function (m) {
@@ -2269,6 +2530,10 @@
     function err(k) { return e[k] ? '<span class="field-err" role="alert">' + esc(e[k]) + '</span>' : ''; }
     var lv = (L.LEVELS || []).map(function (x) { return x.code || x; });
     return '<section class="card reg">' + cardHead('', 'user', 'สมัครสมาชิกก๊วน') + '<p class="small muted">ยืนยันตัวตนจากบัญชี LINE' + (LIVE ? '' : ' (จำลอง)') + ' • ระดับมือที่แจ้งต้องรอผู้จัดหรือแอดมินยืนยันก่อนถูกจัดลงเกม</p>' +
+      // R3-AD: สมัครเป็นแขก (คนนอกที่มาเล่นเป็นครั้งคราว) — คิดเงินและเห็นข้อมูลเหมือนสมาชิก ยังต้องกรอกเบอร์
+      '<fieldset class="field reg-type"><legend>สมัครเป็น</legend><div class="row">' + [['member', 'สมาชิกก๊วน'], ['guest', 'มาเป็นแขก']].map(function (x) {
+        return '<label class="radio"><input type="radio" name="reg-t" data-model="reg.memberType" value="' + x[0] + '"' + ((f.memberType || 'member') === x[0] ? ' checked' : '') + '> ' + x[1] + '</label>';
+      }).join('') + '</div><small class="muted">แขก = คนนอกที่มาเล่นเป็นครั้งคราว • คิดเงินเหมือนสมาชิก • ผู้จัดกำหนดระดับมือตอนมาถึง</small></fieldset>' +
       '<label class="field"><span>ชื่อเล่น *</span><input type="text" maxlength="20" autocomplete="nickname" data-model="reg.nickname" value="' + esc(f.nickname) + '"' +
         (f.dup ? ' aria-describedby="reg-dup" aria-invalid="true"' : '') + '>' + err('nickname') + '</label>' +
       // R3-Z: ชื่อเล่นซ้ำ = เตือน (ไม่ห้าม) — แก้ชื่อแล้วกดสมัครใหม่ หรือ "ใช้ชื่อนี้ต่อ"; ไม่บอกข้อมูลของสมาชิกที่ชื่อซ้ำ
@@ -2375,7 +2640,138 @@
         function (r) { return r.data && r.data.restPending ? 'เล่นเกมนี้ให้จบ แล้วจะไม่ถูกจัดต่อ' : resting ? plainName(id) + ' กำลังพัก' : plainName(id) + ' กลับมาเล่นแล้ว'; });
     },
     'hist-date': function (el) { go('history', { date: el.getAttribute('data-d') || null }); },
-    arrive: function (el) { var id = el.getAttribute('data-id'); act('arrive:' + id, function (a, rid) { return api.markArrived(a, { memberId: id, commandId: rid }); }, plainName(id) + ' มาแล้ว'); },
+    arrive: function (el) {
+      var id = el.getAttribute('data-id'), gp = guestPending(id), lvl = gp ? ui.arrLv[id] : null;
+      if (gp && !lvl) { toast('เลือกระดับมือของแขกก่อน'); return; }
+      // R3-AD: แขกระดับรอยืนยัน = ส่งระดับไปกับ markArrived (ยืนยันระดับ + มาแล้ว ในคำสั่งเดียว)
+      act('arrive:' + id, function (a, rid) { var p = { memberId: id, commandId: rid }; if (lvl) p.level = lvl; return api.markArrived(a, p); },
+        plainName(id) + ' มาแล้ว' + (lvl ? ' • ระดับ ' + lvl : ''), function () { delete ui.arrLv[id]; });
+    },
+    // ---- R3-AF ผู้จัดกด "มาแล้ว" ให้คนที่ยังไม่ลงชื่อ (ลงชื่อ + มาแล้ว คำสั่งเดียว)
+    'arrive-pick': function () {
+      var id = ui.arrPick; if (!id) return;
+      var gp = guestPending(id), lvl = gp ? ui.arrPickLv : null; if (gp && !lvl) { toast('เลือกระดับมือของแขกก่อน'); return; }
+      act('arrive:' + id, function (a, rid) { var p = { memberId: id, commandId: rid }; if (lvl) p.level = lvl; return api.markArrived(a, p); },
+        plainName(id) + ' มาแล้ว (ลงชื่อให้แล้ว)', function () { ui.arrPick = ''; ui.arrPickLv = ''; });
+    },
+    // ---- R3-AF ลงชื่อ / ยกเลิกลงชื่อรอบของตนเอง
+    join: function () {
+      var s = ui.view && ui.view.session; if (!s || !s.sessionId) return;
+      act('join', function (a, rid) { return api.joinSession(a, { sessionId: s.sessionId, memberId: myId(), commandId: rid }); }, 'ลงชื่อรอบนี้แล้ว • รอผู้จัดกด "มาแล้ว" ที่สนาม');
+    },
+    unjoin: function () {
+      var s = ui.view && ui.view.session; if (!s || !s.sessionId) return;
+      ask('ยกเลิกลงชื่อ', 'ยกเลิกลงชื่อรอบนี้ • ถ้าเปลี่ยนใจลงชื่อใหม่ได้ก่อนผู้จัดกด "มาแล้ว"', 'ยกเลิกลงชื่อ', function () {
+        act('join', function (a, rid) { return api.cancelJoin(a, { sessionId: s.sessionId, memberId: myId(), commandId: rid }); }, 'ยกเลิกลงชื่อแล้ว');
+      }, 'danger');
+    },
+    // ---- R3-AF แอดมินเปิด / ปิด / เปิดรอบอีกครั้ง
+    'ses-open': function () {
+      var f = ui.ses, date = f.date || todayBkk(), cc = +(f.courts || 4);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) { f.err = 'เลือกวันที่ของรอบ'; render(); return; }
+      f.err = ''; ui.sesNote = '';
+      act('session', function (a, rid) { var p = { date: date, courtCount: cc, commandId: rid }; if (f.note && f.note.trim()) p.note = f.note.trim(); return api.openSession(a, p); },
+        function (r) { return 'เปิดรอบ ' + thDate(date) + ' แล้ว'; },
+        function (r) {
+          var d = r.data || {}, cm = d.cashierMemberId;
+          ui.sesNote = 'เปิดรอบ ' + thDate(date) + ' แล้ว • ' + (d.courtCount || cc) + ' สนาม' + (d.pricesFrom ? ' • ' + (PRICES_FROM_TH[d.pricesFrom] || '') : '') +
+            ' • คนเก็บเงิน: ' + (cm ? plainName(cm) : 'ยังไม่มี (ตั้งที่หน้า "ระดับมือ / บทบาท")') + ' • มอบผู้จัดของรอบที่หน้า "ระดับมือ / บทบาท"';
+          ui.ses = { date: '', courts: '4', note: '', err: '', reopen: null };
+        },
+        function (res) {
+          if (res.code === 'SESSION_EXISTS') { f.reopen = { sessionId: 'S' + date, date: date }; f.err = api.describeError(res); return true; }
+          if (res.code === 'BAD_DATE' || res.code === 'BAD_COURT_COUNT' || res.code === 'ANOTHER_SESSION_OPEN') { f.err = api.describeError(res); if (res.code === 'ANOTHER_SESSION_OPEN') load({ silent: true }); return true; }
+          return false;
+        });
+    },
+    'ses-reopen': function (el) {
+      var sidv = el.getAttribute('data-s'), date = el.getAttribute('data-d'); if (!sidv) return;
+      ask('เปิดรอบอีกครั้ง', 'เปิดรอบวันที่ ' + thDate(date) + ' กลับมา • ข้อมูลเกมและบิลเดิมอยู่ครบ • เปิดได้เฉพาะรอบล่าสุดและเมื่อไม่มีรอบอื่นเปิดอยู่', 'เปิดรอบอีกครั้ง', function () {
+        act('session', function (a, rid) { return api.reopenSession(a, { sessionId: sidv, commandId: rid }); }, 'เปิดรอบ ' + thDate(date) + ' อีกครั้งแล้ว',
+          function () { ui.ses.reopen = null; ui.ses.err = ''; ui.sesNote = ''; },
+          function (res) { if (res.code === 'NOT_LATEST_SESSION' || res.code === 'ANOTHER_SESSION_OPEN' || res.code === 'SESSION_NOT_FOUND') { ui.ses.err = api.describeError(res); ui.ses.reopen = null; return true; } return false; });
+      });
+    },
+    'ses-close': function () {
+      var s = ui.view && ui.view.session; if (!s || !s.sessionId) return;
+      var sidv = s.sessionId, date = s.date, label = thDate(date) || s.label || '';
+      function send(confirm) {
+        act('session', function (a, rid) { var p = { sessionId: sidv, commandId: rid }; if (confirm) p.confirm = true; return api.closeSession(a, p); },
+          'ปิดรอบ ' + label + ' แล้ว', function () { ui.ses.reopen = null; ui.sesNote = ''; }, // QA-72: ปุ่มเปิดรอบอีกครั้งมาจาก sessionInfo.lastClosedSession ของเซิร์ฟเวอร์
+          function (res) {
+            if (res.code !== 'CLOSE_NEEDS_CONFIRM') return false;
+            // เซิร์ฟเวอร์ไม่เขียนอะไร → แสดงรายการค้าง (ข้อความไทยจากเซิร์ฟเวอร์) แล้วถามยืนยันอีกครั้ง
+            var w = (res.warnings || (res.data && res.data.warnings) || []).map(function (x) { return api.userTerms(x.message || ''); }).filter(Boolean);
+            setTimeout(function () {
+              ask('ยังมีรายการค้าง', (w.length ? w.join(' • ') : api.describeError(res)) + ' • ยืนยันปิดรอบทั้งที่มีรายการค้าง?', 'ยืนยันปิดรอบ', function () { send(true); }, 'danger');
+            }, 0);
+            return true;
+          });
+      }
+      ask('ปิดรอบ', 'ปิดรอบวันที่ ' + label + ' • หลังปิด: กด "มาแล้ว" จัดคู่ เช็คบิล และลงชื่อไม่ได้ • ยังรับชำระ/ยืนยันสลิปของบิลเดิมได้ • เปิดกลับได้ถ้าปิดผิด', 'ปิดรอบ', function () { send(false); }, 'danger');
+    },
+    // ---- R3-AF คนเก็บเงินรับชำระเงินสด / เงินโอน (ยืนยันก่อนส่ง)
+    'pay-m': function (el) { ui.cash.payM = ui.cash.payM || {}; ui.cash.payM[el.getAttribute('data-b')] = el.getAttribute('data-v'); render(); },
+    'pay-manual': function (el) {
+      var b = el.getAttribute('data-b'), v = +el.getAttribute('data-v'), amt = +el.getAttribute('data-a'), mid = el.getAttribute('data-m');
+      var m = (ui.cash.payM || {})[b]; if (!b || !m) return;
+      var what = 'รับ' + PAY_METHOD_TH[m] + ' ' + baht(amt) + ' จาก ' + plainName(mid);
+      ask('บันทึกรับชำระ', what + ' • บิลนี้จะเป็น "ชำระแล้ว" ทันที' + (m === 'transfer' ? ' • ตรวจยอดเข้าในแอปธนาคารก่อน' : ' • นับเงินให้ครบก่อน'), 'ยืนยัน' + what.replace(/ จาก .*/, ''), function () {
+        act('mp:' + b, function (a, rid) { return api.recordManualPayment(a, { billId: b, billVersion: v, amountSatang: amt, method: m, commandId: rid }); }, what + ' แล้ว',
+          function () { if (ui.cash.payM) delete ui.cash.payM[b]; },
+          function (res) {
+            // ยอด/สถานะบิลเปลี่ยนจากอีกเครื่อง → ข้อความไทยจากเซิร์ฟเวอร์ + โหลดบิลล่าสุด (ไม่ส่งซ้ำเอง)
+            if (['AMOUNT_MISMATCH', 'BILL_NOT_OPEN', 'SLIP_PENDING', 'STALE_VERSION'].indexOf(res.code) === -1) return false;
+            toast(api.describeError(res)); load({ silent: true }); return true;
+          });
+      });
+    },
+    // ---- R3-AD เพิ่มแขก (ผู้จัด)
+    'guest-open': function () { ui.guest = { open: true, mode: 'new', nickname: '', level: '', pick: '', pickLevel: '', err: '', dup: null }; render(); var i = document.querySelector('[data-fk="guest-nick"]'); if (i) i.focus(); },
+    'guest-close': function () { ui.guest.open = false; ui.guest.dup = null; ui.guest.err = ''; render(); },
+    'guest-dup-ok': function () {
+      var g = ui.guest; if (!g.dup || normNick(g.nickname) !== g.dup.name) { g.dup = null; render(); return; }
+      H['guest-add'](null, true);
+    },
+    'guest-add': function (el, confirmDup) {
+      var g = ui.guest, s = ui.view && ui.view.session; if (!s || !s.sessionId) return;
+      var payload, label;
+      if (g.mode === 'line') {
+        var m = memberMap()[g.pick];
+        if (!m) { g.err = 'เลือกชื่อแขกก่อน'; render(); return; }
+        if (m.levelStatus === 'pending' && !g.pickLevel) { g.err = 'แขกคนนี้ยังไม่มีระดับ • เลือกระดับมือก่อน'; render(); return; }
+        payload = { sessionId: s.sessionId, memberId: m.memberId }; if (g.pickLevel) payload.level = g.pickLevel;
+        label = plainName(m.memberId);
+      } else {
+        var n = g.nickname.trim();
+        if (!n) { g.err = 'กรอกชื่อเล่นแขก'; render(); return; }
+        if (!g.level) { g.err = 'เลือกระดับมือของแขก'; render(); return; }
+        payload = { sessionId: s.sessionId, nickname: n, level: g.level };
+        if (confirmDup === true && g.dup && normNick(n) === g.dup.name) payload.confirmDuplicateName = true;
+        label = n;
+      }
+      g.err = '';
+      var sentName = normNick(g.nickname);
+      act('guest', function (a, rid) { payload.commandId = rid; return api.addGuest(a, payload); },
+        function (r) { var d = r.data || {}; return d.alreadyInSession ? label + ' อยู่ในรอบนี้แล้ว' : 'เพิ่มแขก ' + label + (d.status === 'ready' ? ' แล้ว • พร้อมจัดลงเกม' : ' แล้ว'); },
+        function () { ui.guest = { open: false, mode: 'new', nickname: '', level: '', pick: '', pickLevel: '', err: '', dup: null }; },
+        function (res) {
+          if (res.code !== 'DUPLICATE_NICKNAME' || g.mode === 'line') return false;
+          g.dup = { name: sentName, message: api.describeError(res) };
+          setTimeout(function () { var w = document.getElementById('gb-dup'); if (w) w.scrollIntoView({ block: 'center' }); }, 0);
+          return true;
+        });
+    },
+    // ---- R3-AD แอดมิน: เปลี่ยนแขก ↔ สมาชิก (ยืนยันก่อน)
+    mtype: function (el) {
+      var m = el.getAttribute('data-m'), t = el.getAttribute('data-t'); if (!m || (t !== 'guest' && t !== 'member')) return;
+      var name = plainName(m), to = t === 'guest' ? 'แขก' : 'สมาชิก';
+      ask('เปลี่ยนเป็น' + to, 'เปลี่ยน ' + name + ' เป็น' + to + ' • ค่าใช้จ่ายและสิทธิ์ในแอปเหมือนเดิม (แขกคิดเงินเหมือนสมาชิก) • เปลี่ยนแค่ป้ายและการแยกรายชื่อ', 'เปลี่ยนเป็น' + to, function () {
+        ui.roleNote = '';
+        act('role:' + m, function (a, rid) { return api.setMemberType(a, { memberId: m, memberType: t, commandId: rid }).then(roleRes); },
+          'เปลี่ยน ' + name + ' เป็น' + to + 'แล้ว', function () { ui.roleNote = 'เปลี่ยน ' + name + ' เป็น' + to + 'แล้ว'; }, roleFail);
+      });
+    },
     plan: function () { if (slotsHint() === 4) return runCheckManual(); runPlan(false); },
     'plan-fill': function () { runPlan(true); },
     'clear-plan': function () { ui.mt.plan = null; ui.mt.dedit = null; render(); },
@@ -2480,8 +2876,8 @@
           function (r) { delete ui.mt.repl[g]; delete ui.mt.refill[g]; restWarn(r); });
       });
     },
-    'prefs-open': function (el) { ui.mt.prefsFor = el.getAttribute('data-id'); ui.prefsForm = null; load({ silent: true }); },
-    'my-prefs': function () { ui.prefsLoadedFor = myId(); ui.prefsForm = null; load({ silent: true, resetPrefs: true }); },
+    'prefs-open': function (el) { ui.mt.prefsFor = el.getAttribute('data-id'); ui.prefsForm = null; load({ silent: true, cache: true }); },
+    'my-prefs': function () { ui.prefsLoadedFor = myId(); ui.prefsForm = null; load({ silent: true, resetPrefs: true, cache: true }); },
     'pref-del': function (el) { var f = ui.prefsForm, k = el.getAttribute('data-kind') === 'like' ? 'likeIds' : 'dislikeIds'; f[k] = f[k].filter(function (x) { return x !== el.getAttribute('data-id'); }); render(); },
     'prefs-reset': function () { ui.prefsForm = null; if (ui.route === 'table') ui.prefsLoadedFor = null; else ui.mt.prefsFor = ''; render(); },
     'prefs-save': function () {
@@ -2491,7 +2887,7 @@
           prefs: { mixedType: f.mixedType || null, mixed: f.mixed, heavy: f.heavy, control: f.control, controlled: f.controlled, likeIds: f.likeIds, dislikeIds: f.dislikeIds } });
       }, 'บันทึกเงื่อนไขของ ' + f.nickname, function () { ui.prefsForm = null; });
     },
-    tscope: function (el) { ui.tb.scope = el.getAttribute('data-v'); ui.tb.page = 1; load({ silent: true }); },
+    tscope: function (el) { ui.tb.scope = el.getAttribute('data-v'); ui.tb.page = 1; load({ silent: true, cache: true }); },
     tsort: function (el) {
       var k = el.getAttribute('data-k'), s = ui.tb.sort;
       var dir = s.key === k ? (s.dir === 'asc' ? 'desc' : 'asc') : el.getAttribute('data-d');
@@ -2651,6 +3047,61 @@
       var what = x.item + ' × ' + (x.qty || 1) + ' ของ ' + plainName(x.memberId);
       ask('ลบรายการเครื่องดื่ม', 'ลบ ' + what + ' • ไม่คิดเงินในบิล และเก็บไว้ในรายการที่ลบแล้ว', 'ลบ', function () {
         act('dr:' + id, function (a, rid) { return api.voidDrink(a, { drinkId: id, expectedVersion: x.version, commandId: rid }); }, 'ลบ ' + what + ' แล้ว');
+      }, 'danger');
+    },
+    // จัดการบทบาท (แอดมิน): ยืนยันก่อนทุกครั้ง • กดซ้ำระหว่างรอ = ไม่ส่งซ้ำ (key ต่อสมาชิก) • ข้อความผิดพลาดไทยจาก adapter
+    'role-grant': function (el) {
+      var m = el.getAttribute('data-m'), r = el.getAttribute('data-r'), s = ui.view && ui.view.session;
+      if (!m || !s || !ROLE_NAME[r] || r === 'player' || (r !== 'admin' && !s.sessionId)) return;
+      var name = plainName(m), cur = s.cashier;
+      var body = r === 'admin'
+        // R3-AE: แอดมิน = สิทธิ์เต็ม → เตือนชัดก่อนส่ง (ปุ่มยืนยันสีอันตราย)
+        ? 'คำเตือน: ' + name + ' จะได้สิทธิ์แอดมินเต็ม — มอบและถอนบทบาทของทุกคน (รวมถอนแอดมินคนอื่นและของคุณ) ยืนยันระดับมือ และแก้ผลเกม • มอบให้เฉพาะคนที่ไว้ใจเท่านั้น • ' +
+          name + ' ยังลงเล่นได้เหมือนสมาชิก และต้องปิดแอปแล้วเปิดใหม่จึงเห็นเมนูแอดมิน'
+        : r === 'organizer'
+        ? 'มอบบทบาทผู้จัดของรอบนี้ให้ ' + name + ' • จัดคู่ เรียกลงสนาม และบันทึกผลของรอบนี้ได้ • ' + name + ' ต้องปิดแอปแล้วเปิดใหม่จึงเห็นเมนูจัดคู่'
+        : 'ตั้ง ' + name + ' เป็นคนเก็บเงินของรอบนี้' + (cur && cur.memberId !== m ? ' แทน ' + (cur.nickname || plainName(cur.memberId)) + ' (คนเดิมหมดสิทธิ์ของรอบนี้)' : '') +
+          ' • รอบถัดไปใช้คนนี้ต่อ • ' + name + ' ต้องปิดแอปแล้วเปิดใหม่จึงเห็นเมนูคนเก็บเงิน';
+      var label = ROLE_NAME[r];
+      ask('มอบบทบาท' + label, body, r === 'admin' ? 'ยืนยัน มอบแอดมินให้ ' + name : 'มอบ' + label, function () {
+        ui.roleNote = '';
+        act('role:' + m, function (a, rid) {
+          var p = r === 'admin' ? api.grantRole(a, { memberId: m, role: 'admin', commandId: rid })
+            : r === 'organizer' ? api.grantRole(a, { memberId: m, role: 'organizer', sessionId: s.sessionId, commandId: rid })
+            : api.setSessionCashier(a, { sessionId: s.sessionId, memberId: m, expectedVersion: s.version, commandId: rid });
+          return p.then(roleRes);
+        }, 'มอบบทบาท' + label + 'ให้ ' + name + ' แล้ว', function () {
+          ui.roleNote = 'มอบบทบาท' + label + 'ให้ ' + name + ' แล้ว • แจ้ง ' + name + ' ให้ปิดแอปแล้วเปิดใหม่ จึงจะเห็นเมนู' + label;
+        }, roleFail);
+      }, r === 'admin' ? 'danger' : null);
+    },
+    'role-revoke': function (el) {
+      var m = el.getAttribute('data-m'), r = el.getAttribute('data-r'), rv = ui.page.roles;
+      var x = rv && (rv.members || []).filter(function (y) { return y.memberId === m; })[0];
+      var rows = x ? (x.roles || []).filter(function (y) { return y.role === r; }) : [];
+      if (!rows.length || !ROLE_NAME[r]) return;
+      var name = plainName(m), label = ROLE_NAME[r], curSid = ui.view && ui.view.session && ui.view.session.sessionId, self = m === myId();
+      var when = rows.map(function (y) { return roleWhen(y, curSid); }).filter(Boolean).join(', ');
+      // R3-AE: ถอนแอดมินของตนเอง = เสียสิทธิ์ทันที กลับมาเองไม่ได้ (ต้องให้แอดมินคนอื่นตั้งให้) — เตือนชัด; แอดมินคนสุดท้าย เซิร์ฟเวอร์ตอบ LAST_ADMIN
+      var body = self && r === 'admin'
+        ? 'คำเตือน: คุณกำลังถอนแอดมินของตัวเอง • จะเสียสิทธิ์แอดมินทันที (มอบ/ถอนบทบาท ยืนยันระดับมือ) และตั้งกลับเองไม่ได้ ต้องให้แอดมินคนอื่นตั้งให้ • ยังลงเล่นได้เหมือนสมาชิก'
+        : 'ถอนบทบาท' + label + 'ของ ' + name + (when ? ' (' + when + ')' : '') + ' • ' + name + ' จะเหลือสิทธิ์สมาชิก (ยังลงเล่นได้) และต้องปิดแอปแล้วเปิดใหม่' +
+          (r === 'cashier' ? ' • ถ้ารอบนี้ยังไม่มีคนเก็บเงิน ให้ตั้งคนใหม่ที่การ์ดคนเก็บเงินของรอบ' : '');
+      ask(self && r === 'admin' ? 'ถอนแอดมินของตัวเอง' : 'ถอนบทบาท' + label, body, self && r === 'admin' ? 'ยืนยัน ถอนแอดมินของฉัน' : 'ถอน' + label, function () {
+        ui.roleNote = '';
+        act('role:' + m, function (a, rid) {
+          // ถอนทุกแถวของบทบาทนั้นตามลำดับ (commandId คงที่ต่อแถว — กดลองใหม่หลังเน็ตหลุด เซิร์ฟเวอร์ไม่บันทึกซ้ำ) หยุดที่แถวแรกที่ไม่สำเร็จ
+          var i = 0, last = null;
+          function next() {
+            if (i >= rows.length) return last;
+            var y = rows[i], cid = rid + '-' + i; i += 1;
+            return api.revokeRole(a, { roleId: y.roleId, commandId: cid }).then(roleRes).then(function (res) { last = res; return res && res.ok ? next() : res; });
+          }
+          return Promise.resolve(next());
+        }, self && r === 'admin' ? 'ถอนแอดมินของคุณแล้ว • ตอนนี้คุณเป็นสมาชิก' : 'ถอนบทบาท' + label + 'ของ ' + name + ' แล้ว', function () {
+          ui.roleNote = 'ถอนบทบาท' + label + 'ของ ' + name + ' แล้ว • แจ้ง ' + name + ' ให้ปิดแอปแล้วเปิดใหม่';
+          if (self && r === 'admin') { ui.roleNote = ''; go('program'); } // หมดสิทธิ์หน้านี้แล้ว → กลับหน้าโปรแกรม (โหลดบทบาทใหม่จากเซิร์ฟเวอร์)
+        }, roleFail);
       }, 'danger');
     },
     // R3-M Q14: แอดมินตั้งคนเก็บเงินของรอบ (expectedVersion = Sessions.version) — ยืนยันก่อนเพราะเปลี่ยนสิทธิ์ของคนเดิม
@@ -2820,11 +3271,12 @@
       var sentName = normNick(f.nickname);
       act('register', function (a, rid) {
         var payload = { nickname: f.nickname.trim(), declaredLevel: f.declaredLevel, mixedType: f.mixedType || null, phone: f.phone.replace(/[-\s]/g, ''), commandId: rid };
+        if (f.memberType === 'guest') payload.memberType = 'guest'; // R3-AD
         if (confirm) payload.confirmDuplicateName = true;
         return api.registerMember(a, payload);
       },
-        function (r) { return r.data.alreadyRegistered ? 'บัญชี LINE นี้สมัครไว้แล้ว' : 'สมัครแล้ว • รอผู้จัดหรือแอดมินยืนยันระดับมือ'; },
-        function () { ui.reg = { nickname: '', declaredLevel: '', mixedType: '', phone: '', errors: {}, dup: null }; },
+        function (r) { return r.data.alreadyRegistered ? 'บัญชี LINE นี้สมัครไว้แล้ว' : r.data.memberType === 'guest' ? 'สมัครเป็นแขกแล้ว • ผู้จัดจะกำหนดระดับมือตอนคุณมาถึงสนาม' : 'สมัครแล้ว • รอผู้จัดหรือแอดมินยืนยันระดับมือ'; },
+        function () { ui.reg = { nickname: '', declaredLevel: '', mixedType: '', phone: '', memberType: 'member', errors: {}, dup: null }; },
         function (res) {
           if (res.code !== 'DUPLICATE_NICKNAME') return false;
           // ไม่ล้างข้อมูลที่กรอก; เตือนใต้ช่องชื่อเล่น (ข้อความเซิร์ฟเวอร์ หรือข้อความไทยของ adapter)
@@ -2860,6 +3312,14 @@
     if (model === 'role') { ui.role = v; saveUi(); ui.page = {}; ui.mt.prefsFor = ''; ui.prefsForm = null; ui.prefsLoadedFor = null; if (ROUTES[ui.route].roles.indexOf(v) === -1) { go(v === 'newcomer' ? 'register' : 'program'); return; } load(); return; }
     if (model === 'persona') { ui.persona = v; saveUi(); ui.prefsForm = null; ui.prefsLoadedFor = null; load(); return; }
     if (model.indexOf('lvPick.') === 0) { ui.lvPick[model.slice(7)] = v; return; }
+    // R3-AD: ระดับแขกตอนกด "มาแล้ว" (เปิดปุ่มเมื่อเลือกแล้ว) / ฟอร์มเพิ่มแขก
+    if (model.indexOf('arrLv.') === 0) { ui.arrLv[model.slice(6)] = v; render(); return; }
+    if (model === 'guest.level' || model === 'guest.pick' || model === 'guest.pickLevel') { setPath(model, v); ui.guest.err = ''; if (model === 'guest.pick') ui.guest.pickLevel = ''; render(); return; }
+    if (model === 'guest.nickname') { ui.guest.nickname = v; return; }
+    // R3-AF: ฟอร์มเปิดรอบ (ไม่วาดใหม่ระหว่างพิมพ์หมายเหตุ) / ผู้จัดเลือกคนที่ยังไม่ลงชื่อ
+    if (model === 'ses.date' || model === 'ses.courts' || model === 'ses.note') { setPath(model, v); ui.ses.err = ''; if (model === 'ses.date') ui.ses.reopen = null; if (model !== 'ses.note') render(); return; }
+    if (model === 'arrPick') { ui.arrPick = v; ui.arrPickLv = ''; render(); return; }
+    if (model === 'arrPickLv') { ui.arrPickLv = v; render(); return; }
     if (model === 'preview') { ui.preview = v; render(); return; }
     if (model === 'hist.date') { go('history', { date: v || null }); return; }
     if (model.indexOf('pf.add.') === 0) { var kind = model.slice(7), k = kind === 'like' ? 'likeIds' : 'dislikeIds'; if (v && ui.prefsForm[k].indexOf(v) === -1) ui.prefsForm[k].push(v); render(); return; }
@@ -2873,8 +3333,8 @@
     }
     if (model.indexOf('cash.price.') === 0 || model.indexOf('reg.') === 0 || model.indexOf('cash.ref.') === 0 || model.indexOf('cash.why.') === 0 || model.indexOf('mt.reason.') === 0 ||
       model === 'cash.newItem' || model === 'cash.newPrice' || model.indexOf('cash.dedit.') === 0) { setPath(model, v); if (model.indexOf('reg.') === 0 && ui.reg.errors) delete ui.reg.errors[model.slice(4)]; return; }
-    if (model === 'mt.prefsFor') { ui.mt.prefsFor = v; ui.prefsForm = null; if (v) load({ silent: true }); else render(); return; }
-    if (model === 'tb.other') { ui.tb.other = v; load({ silent: true }); return; }
+    if (model === 'mt.prefsFor') { ui.mt.prefsFor = v; ui.prefsForm = null; if (v) load({ silent: true, cache: true }); else render(); return; }
+    if (model === 'tb.other') { ui.tb.other = v; load({ silent: true, cache: true }); return; }
     if (model === 'cash.drinkMember' || model === 'cash.drinkItem' || model === 'cash.drinkQty') ui.cash.drErr = '';
     if (model === 'tb.level') { ui.tb.level = v; ui.tb.page = 1; render(); return; }
     if (model.indexOf('mt.court.') === 0 || model.indexOf('mt.fill.') === 0) { setPath(model, v); render(); return; }
@@ -2886,6 +3346,7 @@
     if (m === 'prog.q') { ui.prog.q = e.target.value; render(); return; }
     // R3-L: ค้นหาชื่อในแท็บเช็คบิล — กรอง Dropdown ทันที (data-fk คืนโฟกัส/ตำแหน่งเคอร์เซอร์หลังวาดใหม่)
     if (m === 'cash.billQ') { ui.cash.billQ = e.target.value; render(); return; }
+    if (m === 'roleQ') { ui.roleQ = e.target.value; render(); return; }
     if (m === 'cash.drinkQty') { ui.cash.drinkQty = e.target.value; return; }
     // R3-Z: แก้ชื่อเล่นหลังเตือนชื่อซ้ำ → คำเตือน + ปุ่ม "ใช้ชื่อนี้ต่อ" หายทันที (ลบจาก DOM ไม่วาดใหม่ เคอร์เซอร์อยู่ที่เดิม)
     if (m === 'reg.nickname') {
@@ -2893,6 +3354,16 @@
       if (ui.reg.dup && normNick(ui.reg.nickname) !== ui.reg.dup.name) {
         ui.reg.dup = null;
         var dw = document.getElementById('reg-dup'); if (dw) dw.remove();
+        e.target.removeAttribute('aria-describedby'); e.target.removeAttribute('aria-invalid');
+      }
+      return;
+    }
+    if (m === 'ses.note') { ui.ses.note = e.target.value; return; }
+    if (m === 'guest.nickname') {
+      ui.guest.nickname = e.target.value; ui.guest.err = '';
+      if (ui.guest.dup && normNick(ui.guest.nickname) !== ui.guest.dup.name) {
+        ui.guest.dup = null;
+        var gw = document.getElementById('gb-dup'); if (gw) gw.remove();
         e.target.removeAttribute('aria-describedby'); e.target.removeAttribute('aria-invalid');
       }
       return;
@@ -2923,19 +3394,20 @@
     var r = routeFromHash(), changed = r !== ui.route;
     applyHashParams(parseHashParams());
     ui.route = r; ui.banner = changed ? null : ui.banner;
+    if (changed) ui.roleNote = '';
     if (changed) window.scrollTo(0, 0);
-    load({ silent: !changed && !!ui.view });
+    load({ silent: !changed && !!ui.view, cache: true }); // R3-AC: สลับหน้า/ย้อนกลับ = ผล prefetch ในหน่วยความจำ
   });
   window.addEventListener('offline', function () { ui.banner = { kind: 'offline', tag: 'เน็ตหลุด', message: 'อุปกรณ์ไม่มีสัญญาณ • คำสั่งที่กดจะยังไม่ถูกบันทึก' }; render(); });
   // QA-53/54 โหมดจริง: หยุดล็อกอินอัตโนมัติแล้ว → ไม่โหลดซ้ำเอง (ไม่ยิงเซิร์ฟเวอร์ทุก 20 วิ) จนกว่าผู้ใช้กด "ล็อกอินใหม่" ที่แถบด้านบน
   // (authStopped / AUTH_STOP_CODES ประกาศไว้ด้านบน) แถบสถานะแจ้งหยุด → วาดหน้าใหม่ให้กล่องข้อผิดพลาดซ้ำหายไป
   if (LIVE) HOST.onAuthStopped = function () { render(); };
   // R3-AB: token ที่เก็บไว้เป็นของบัญชีอื่น (ตรวจหลัง liff.init) → ทิ้งข้อมูลบนจอทั้งหมด แล้วโหลดใหม่แบบเต็ม
-  if (LIVE) HOST.onAccountChanged = function () { ui.view = null; ui.page = {}; ui.role = 'player'; ui.banner = null; load(); };
+  if (LIVE) HOST.onAccountChanged = function () { if (typeof api.clearPreload === 'function') api.clearPreload(); ui.view = null; ui.page = {}; ui.role = 'player'; ui.banner = null; load(); };
   window.addEventListener('online', function () { if (!authStopped()) load({ silent: true, clearOffline: true }); });
   // กลับมาที่แอป (สลับจาก LINE/แอปอื่น) → โหลดสถานะล่าสุด
   document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible' && ui.view && !authStopped()) load({ silent: true }); });
-  setInterval(function () { if (document.visibilityState === 'visible' && !Object.keys(ui.pending).length && !ui.confirm && !authStopped()) load({ silent: true }); }, 20000);
+  setInterval(function () { if (document.visibilityState === 'visible' && !Object.keys(ui.pending).length && !ui.confirm && !authStopped()) load({ silent: true, lite: true }); }, 20000); // (101) ไม่ขอ prefetch
 
   ui.route = routeFromHash();
   // โหมดจริง: หน้าแรกจาก ?page= / liff.state (doGet ส่งมา) เมื่อ URL ใน iframe ยังไม่มี #/หน้า — ไม่เปลี่ยน URL

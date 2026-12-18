@@ -212,10 +212,20 @@ var BadmintonApiAdapter = (function () {
     BAD_JSON: 'ส่งข้อมูลไม่สำเร็จ (รูปแบบข้อมูลผิด) ลองโหลดหน้านี้ใหม่',
     BAD_REQUEST: 'คำขอไม่ถูกต้อง ลองโหลดหน้านี้ใหม่',
     UNKNOWN_OP: 'หน้าเว็บรุ่นนี้ไม่ตรงกับเซิร์ฟเวอร์ ลองโหลดหน้านี้ใหม่ (ถ้ายังไม่ได้ แจ้งผู้ดูแลก๊วน)',
-    API_NOT_CONFIGURED: 'ระบบยังไม่ได้ตั้งค่าที่อยู่เซิร์ฟเวอร์ของหน้าเว็บ แจ้งผู้ดูแลก๊วน'
+    API_NOT_CONFIGURED: 'ระบบยังไม่ได้ตั้งค่าที่อยู่เซิร์ฟเวอร์ของหน้าเว็บ แจ้งผู้ดูแลก๊วน',
+    // คำตัดสิน (114): ชีตยังไม่ได้อัปเดตตามรุ่นระบบ — ใช้ข้อความไทยของเซิร์ฟเวอร์ก่อน (แอดมินได้รายละเอียด) นี่คือข้อความสำรอง
+    SCHEMA_OUTDATED: 'ระบบยังไม่พร้อมใช้งาน (ข้อมูลในชีตยังไม่ได้อัปเดตตามรุ่นระบบ) แจ้งผู้ดูแลก๊วน'
   };
+  /** ข้อความไทยจากเซิร์ฟเวอร์ที่ส่งถึงจอได้ตรง ๆ (มีภาษาไทย ไม่มีรหัสภายใน) */
+  function thaiServerText(res) {
+    var m = res && typeof res.message === 'string' ? userTerms(res.message) : '';
+    return m && /[ก-๙]/.test(m) && !INTERNAL_TEXT.test(m) ? m : '';
+  }
+  /** (114) SCHEMA_OUTDATED: ข้อความไทยของเซิร์ฟเวอร์ (ทุกคนเห็น; แอดมินได้รายละเอียดเพิ่มจากเซิร์ฟเวอร์) ไม่มีก็ใช้ข้อความสำรอง */
+  function schemaOutdatedText(res) { return thaiServerText(res) || CODE_TH.SCHEMA_OUTDATED; }
   function describeError(res) {
     if (!res) return 'เกิดข้อผิดพลาด';
+    if (res.code === 'SCHEMA_OUTDATED') return schemaOutdatedText(res);
     var head = ADJUST_ONLY[res.code] ? ADJUST_TH[res.code] : res.message || CODE_TH[res.code] || ('ทำรายการไม่สำเร็จ (' + res.code + ')');
     if (CODE_TH[res.code] && res.message && res.message !== CODE_TH[res.code] && /STALE|NETWORK|LOCK/.test(res.code)) head = CODE_TH[res.code];
     var errs = (res.errors || []).map(function (e) { return e.message; }).filter(Boolean);
@@ -233,7 +243,7 @@ var BadmintonApiAdapter = (function () {
   /** คำสั่งที่ต้องมี sessionId ใน payload (adapter ใส่ให้ถ้าหน้าจอไม่ส่ง) */
   var NEEDS_SESSION = { setRest: 1, clearRest: 1, markLeft: 1, markArrived: 1, saveProgram: 1, savePrefs: 1, waiveCondition: 1, unwaiveCondition: 1,
     setOrganizerBan: 1, recordDrink: 1, freezeBills: 1, setSessionPrices: 1, submitSlip: 1, addDrinkItem: 1, updateDrinkItem: 1, removeDrinkItem: 1, issueBillExtras: 1, setSessionCashier: 1,
-    freezeMyBill: 1 };
+    freezeMyBill: 1, addGuest: 1, joinSession: 1, cancelJoin: 1 };
   var COMMANDS = ['setRest', 'clearRest', 'markLeft', 'markArrived', 'saveProgram', 'editQueuedGame', 'removeQueuedGame', 'moveQueuedGame', 'callToCourt',
     'startGame', 'finishGame', 'editResult', 'cancelGame', 'fillVacancy', 'savePrefs', 'waiveCondition', 'unwaiveCondition', 'setOrganizerBan',
     'recordShuttles', 'recordDrink', 'freezeBills', 'setSessionPrices', 'registerMember', 'confirmLevel', 'submitSlip', 'confirmPayment', 'rejectPayment',
@@ -249,7 +259,46 @@ var BadmintonApiAdapter = (function () {
     'setSessionCashier',
     // R3-T (contracts.md): สมาชิกเช็คบิลของตนเอง — ส่งแค่ sessionId (memberId มาจากตัวตนฝั่งเซิร์ฟเวอร์เท่านั้น)
     // เช็คบิลรายคนของคนเก็บเงิน = freezeBills{sessionId, memberId} (คำสั่งเดิม)
-    'freezeMyBill'];
+    'freezeMyBill',
+    // R3-B/R3-D (contracts.md): แอดมินมอบ/ถอนบทบาท — grantRole{memberId, role, sessionId?} / revokeRole{roleId}
+    'grantRole', 'revokeRole',
+    // R3-AD (contracts.md): ผู้จัดเพิ่มแขกในรอบ / แอดมินเปลี่ยนแขก↔สมาชิก
+    'addGuest', 'setMemberType',
+    // R3-AF (contracts.md): แอดมินเปิด/ปิด/เปิดรอบอีกครั้ง, สมาชิกลงชื่อ/ยกเลิกลงชื่อรอบ, คนเก็บเงินรับชำระเงินสด/เงินโอน
+    'openSession', 'closeSession', 'reopenSession', 'joinSession', 'cancelJoin', 'recordManualPayment'];
+
+  /**
+   * ข้อความไทยของการมอบ/ถอนบทบาท (ข้อความเซิร์ฟเวอร์มีชื่อบทบาทภาษาอังกฤษ เช่น "organizer" → ใช้ข้อความนี้แทน)
+   * ROLE_CONFLICT = 1 คน 1 บทบาทพิเศษ → บอกให้ถอนบทบาทเดิมก่อน
+   */
+  var ROLE_TH_NAME = { admin: 'แอดมิน', organizer: 'ผู้จัด', cashier: 'คนเก็บเงิน', player: 'สมาชิก' };
+  var ROLE_ERR_TH = {
+    ROLE_CONFLICT: 'สมาชิกคนนี้ถือบทบาทอื่นอยู่แล้ว (1 คน 1 บทบาทพิเศษ) ต้องถอนบทบาทเดิมก่อน แล้วจึงมอบบทบาทใหม่',
+    // R3-AE: เซิร์ฟเวอร์รุ่นใหม่ตั้ง/ถอนแอดมินได้ — รหัสสองตัวนี้มาจากเซิร์ฟเวอร์รุ่นก่อน R3-AE เท่านั้น
+    ADMIN_GRANT_NOT_ALLOWED: 'ระบบรุ่นที่ใช้อยู่ยังตั้งแอดมินจากหน้านี้ไม่ได้ (รออัปเดตระบบ) ระหว่างนี้ให้เจ้าของสคริปต์ตั้งให้',
+    ADMIN_REVOKE_NOT_ALLOWED: 'ระบบรุ่นที่ใช้อยู่ยังถอนแอดมินจากหน้านี้ไม่ได้ (รออัปเดตระบบ) ระหว่างนี้ให้เจ้าของสคริปต์ถอนให้',
+    LAST_ADMIN: 'ต้องมีแอดมินที่ล็อกอิน LINE ได้อย่างน้อย 1 คน จึงถอนแอดมินคนสุดท้ายไม่ได้ ตั้งแอดมินคนใหม่ก่อนแล้วจึงถอน',
+    SELF_ROLE_CHANGE: 'เปลี่ยนบทบาทของตนเองไม่ได้ (ถอนแอดมินของตนเองได้อย่างเดียว เมื่อยังมีแอดมินคนอื่น)',
+    ADMIN_NEEDS_LINE: 'มอบแอดมินได้เฉพาะคนที่ล็อกอิน LINE ได้',
+    FORBIDDEN: 'มอบและถอนบทบาทได้เฉพาะแอดมิน',
+    MEMBER_NOT_FOUND: 'ไม่พบสมาชิกนี้ หรือสมาชิกไม่ได้ใช้งานแล้ว ระบบโหลดรายชื่อล่าสุดให้แล้ว',
+    ROLE_NOT_FOUND: 'ไม่พบบทบาทนี้ อาจถูกถอนจากอีกเครื่องแล้ว ระบบโหลดรายชื่อล่าสุดให้แล้ว',
+    SESSION_REQUIRED: 'มอบผู้จัดต้องมีรอบนัดที่เปิดอยู่ก่อน',
+    SESSION_NOT_FOUND: 'ไม่พบรอบนัดนี้ ระบบโหลดข้อมูลล่าสุดให้แล้ว',
+    SESSION_CLOSED: 'รอบนัดนี้ปิดแล้ว',
+    BAD_ROLE: 'บทบาทไม่ถูกต้อง',
+    STALE_VERSION: 'ข้อมูลรอบเพิ่งเปลี่ยนจากอีกเครื่อง ระบบโหลดล่าสุดให้แล้ว ตรวจแล้วกดอีกครั้ง',
+    VERSION_REQUIRED: 'หน้าจอไม่ได้ส่งเลขรุ่นข้อมูล (ต้องรีเฟรช)'
+  };
+  function roleErrorText(res) {
+    if (!res) return 'เกิดข้อผิดพลาด';
+    // คำตัดสิน (113)(114): ข้อความไทยของเซิร์ฟเวอร์เป็นหลัก
+    if (res.code === 'ADMIN_NEEDS_LINE') return thaiServerText(res) || ROLE_ERR_TH.ADMIN_NEEDS_LINE;
+    if (res.code === 'SCHEMA_OUTDATED') return schemaOutdatedText(res);
+    if (ROLE_ERR_TH[res.code]) return ROLE_ERR_TH[res.code];
+    var d = describeError(res);
+    return INTERNAL_TEXT.test(d) || /\b(admin|organizer|cashier|player)\b/.test(d) ? 'เปลี่ยนบทบาทไม่สำเร็จ ลองใหม่อีกครั้ง' : d;
+  }
 
   function createAdapter(opts) {
     opts = opts || {};
@@ -439,16 +488,25 @@ var BadmintonApiAdapter = (function () {
     /**
      * R3-AB มุมมองรวม boot (docs/contracts.md R3-AB ข้อ 2): ผลแต่ละช่องเก็บในหน่วยความจำของหน้านี้ชั่วคราว (ไม่ลง storage)
      * คีย์ = ชื่อมุมมอง + อาร์กิวเมนต์ชุดเดียวกับที่ readP ส่ง → หน้าที่ประกอบจากหลายมุมมองใช้ผลจาก boot โดยไม่ยิงซ้ำ
-     * ใช้ได้จนกว่า clearPreload() (app.js เรียกเมื่อโหลดหน้าเสร็จ) หรือเกิน PRELOAD_TTL_MS — คำสั่งใด ๆ (execute) ล้างทันที
+     * ใช้ได้จนกว่า clearPreload() / boot ใหม่ หรือเกิน PRELOAD_TTL_MS — คำสั่งใด ๆ (execute) ล้างทันที (R3-AC: ไม่ล้างเมื่อโหลดหน้าเสร็จแล้ว)
      */
-    var PRELOAD_TTL_MS = 20000, preload = { at: 0, map: {} };
+    /**
+     * R3-AC: boot ส่ง prefetch:true → เซิร์ฟเวอร์ส่งทุกมุมมองของทุกหน้าในคำขอเดียว (data.prefetch) → สลับหน้าใช้ผลในหน่วยความจำ ไม่ยิงคำขอใหม่
+     * อายุ PRELOAD_TTL_MS (60 วิ; การอัปเดตเงียบทุก 20 วิ ของ app.js เรียก boot ใหม่จึงสดกว่านี้เสมอเมื่อแอปเปิดอยู่)
+     * ล้างทันทีเมื่อมีคำสั่งเขียน (sendP) / เริ่ม boot ใหม่ / บัญชีเปลี่ยน (app.js) — หน่วยความจำของหน้าเท่านั้น ไม่ลง storage
+     * ช่องที่ถูกปฏิเสธ ({ok:false}) เก็บตามเดิม → อ่านแล้วได้ผลนั้นทันที ไม่ยิงซ้ำ
+     */
+    var PRELOAD_TTL_MS = 60000, preload = { at: 0, map: {} };
     function preKey(name, rest) { return name + '|' + stableJson(rest); }
+    function preloadFresh() { return !!preload.at && Date.now() - preload.at <= PRELOAD_TTL_MS; }
     function preloaded(name, rest) {
-      if (!preload.at || Date.now() - preload.at > PRELOAD_TTL_MS) return null;
+      if (!preloadFresh()) return null;
       var k = preKey(name, rest);
       return Object.prototype.hasOwnProperty.call(preload.map, k) ? clone(preload.map[k]) : null;
     }
     function clearPreload() { preload = { at: 0, map: {} }; }
+    /** มีผล boot ที่ยังใช้ได้ (มี sessionInfo) — app.js ใช้ตัดสินว่าสลับหน้าโดยไม่เรียก boot ใหม่ได้ */
+    function hasPreload() { return preloadFresh() && Object.prototype.hasOwnProperty.call(preload.map, preKey('sessionInfo', [])); }
     /** อาร์กิวเมนต์ที่เซิร์ฟเวอร์ใช้ประกอบแต่ละช่องของ boot (ตรงกับ commands.js svc.boot และ readP ในไฟล์นี้) */
     function bootArgs(key, sid, o) {
       var filter = o.scope === 'today' ? { sessionId: sid } : {};
@@ -458,7 +516,7 @@ var BadmintonApiAdapter = (function () {
         case 'historicalMatchesDay': return ['historicalMatches', [{ dateBkk: o.dateBkk }]];
         case 'tableScore': return [key, [filter]];
         case 'headToHead': return [key, [o.otherId, filter]];
-        case 'pendingLevels': case 'myProfile': return [key, []];
+        case 'pendingLevels': case 'myProfile': case 'roleAdminView': return [key, []];
         default: return null;
       }
     }
@@ -562,6 +620,10 @@ var BadmintonApiAdapter = (function () {
       if (!gas) return readP('sessionInfo', actor);
       var o = {}; opts = opts || {};
       ['route', 'sessionId', 'dateBkk', 'scope', 'otherId'].forEach(function (k) { if (typeof opts[k] === 'string' && opts[k]) o[k] = opts[k]; });
+      var lite = opts.prefetch === false;
+      if (!lite) o.prefetch = true; // R3-AC: เซิร์ฟเวอร์รุ่นเก่าไม่รู้จักช่องนี้ = คำตอบรูปเดิม
+      // (101) อัปเดตเงียบ (lite): ไม่ล้าง map เดิมก่อนส่ง — คำตอบอัปเดตเฉพาะ sessionInfo + ช่องของหน้านั้น (อายุ map คงเดิม ไม่ยืด TTL ของหน้าอื่น)
+      var keep = lite && preloadFresh() ? preload : null;
       clearPreload();
       var gen = ++bootGen;
       function current() { return gen === bootGen; }
@@ -576,14 +638,23 @@ var BadmintonApiAdapter = (function () {
         if (!current()) return { ok: false, code: 'STALE_BOOT', stale: true }; // มี boot ที่ใหม่กว่าแล้ว — ทิ้งผลนี้ (หน้าจอทิ้งด้วยลำดับ loadSeq)
         var sid = d.sessionId || (si.data && (si.data.sessionId || (si.data.session && si.data.session.sessionId))) || null;
         if (sid) SID = sid;
-        var map = {};
+        var map = {}, at = Date.now();
+        // (101) รุ่นเดียวกัน + รอบเดิม → ต่อยอด map เดิม (หน้าอื่นยังใช้ผล prefetch เดิมได้ถึงหมดอายุเดิม); รอบเปลี่ยน = เริ่มใหม่
+        if (keep && keep.map && keep.sid === sid) { Object.keys(keep.map).forEach(function (k) { map[k] = keep.map[k]; }); at = keep.at; }
         map[preKey('sessionInfo', [])] = si;
         Object.keys(d.views || {}).forEach(function (k) { var a = bootArgs(k, sid, o); if (a) map[preKey(a[0], argList(a[1]))] = d.views[k]; });
-        preload = { at: Date.now(), map: map };
+        // R3-AC: prefetch = [{name, args, result}] (args ตัดแล้วแบบ argList) — ไม่ทับช่องจาก views; รูปผิด = ข้าม (หน้านั้นอ่านแยกตามเดิม)
+        (Array.isArray(d.prefetch) ? d.prefetch : []).forEach(function (e) {
+          if (!e || typeof e.name !== 'string' || !Array.isArray(e.args) || !e.result || typeof e.result !== 'object') return;
+          var k = preKey(e.name, argList(e.args));
+          if (!Object.prototype.hasOwnProperty.call(map, k)) map[k] = e.result;
+        });
+        preload = { at: at, map: map, sid: sid };
         return si;
       });
     });
     api.clearPreload = clearPreload;
+    api.hasPreload = function () { return !!gas && hasPreload(); };
     api.programView = net(function (actor) { return readS('programView', actor); });
     api.historicalMatches = net(function (actor, p) { return readP('historicalMatches', actor, p && p.dateBkk ? { dateBkk: p.dateBkk } : {}); });
     api.tableScore = net(function (actor, p) { return readS('tableScore', actor, function (s) { return readP('tableScore', actor, p && p.scope === 'today' ? { sessionId: s } : {}); }); });
@@ -594,6 +665,27 @@ var BadmintonApiAdapter = (function () {
     api.cashierView = net(function (actor) { return readS('cashierView', actor).then(function (r) { return r.ok ? { ok: true, data: normCash(r.data) } : r; }); });
     api.pendingLevels = net(function (actor) { return readP('pendingLevels', actor); });
     api.myProfile = net(function (actor) { return readP('myProfile', actor); });
+    /**
+     * จัดการบทบาท (แอดมินเท่านั้น — สิทธิ์ role.grant ตรวจที่เซิร์ฟเวอร์): roleAdminView(auth)
+     * รูปที่หน้าจอใช้ (คัดเฉพาะช่องที่ต้องใช้ — ไม่มีเบอร์/LINE userId):
+     *  { sessionId, sessionDate, members:[{ memberId, nickname, levelStatus, cashierInherited,
+     *      roles:[{ roleId, role:'admin'|'organizer'|'cashier', sessionId|null, sessionDate|null }] }] }
+     * เซิร์ฟเวอร์ยังไม่มีมุมมองนี้ = UNKNOWN_VIEW → หน้าจอแสดงโหมดมอบอย่างเดียวจากรายชื่อสาธารณะ
+     */
+    function normRoleAdmin(d) {
+      d = d || {};
+      var SPECIAL = { admin: 1, organizer: 1, cashier: 1 };
+      return { sessionId: d.sessionId || null, sessionDate: d.sessionDate || null,
+        members: (d.members || []).filter(function (m) { return m && m.memberId; }).map(function (m) {
+          return { memberId: m.memberId, nickname: m.nickname || m.memberId, levelStatus: m.levelStatus || 'confirmed', cashierInherited: !!m.cashierInherited,
+            // R3-AD: ประเภท (แขก/สมาชิก) + มี LINE ไหม (ไม่ส่ง LINE userId จริง) — เซิร์ฟเวอร์รุ่นเก่าไม่มีช่อง = สมาชิก / ไม่ทราบ
+            memberType: m.memberType === 'guest' ? 'guest' : 'member', hasLine: typeof m.hasLine === 'boolean' ? m.hasLine : null,
+            roles: (m.roles || []).filter(function (r) { return r && r.roleId && SPECIAL[r.role] && r.active !== false; }).map(function (r) {
+              return { roleId: r.roleId, role: r.role, sessionId: r.sessionId || null, sessionDate: r.sessionDate || null };
+            }) };
+        }) };
+    }
+    api.roleAdminView = net(function (actor) { return readP('roleAdminView', actor).then(function (r) { return r && r.ok ? { ok: true, data: normRoleAdmin(r.data) } : r; }); });
     /** R3-J: ดูยอดปรับปรุงก่อนยืนยัน (อ่านอย่างเดียว ไม่บันทึก) — ยอดทั้งหมดจากเซิร์ฟเวอร์/billing ไม่คำนวณที่หน้าจอ */
     api.previewShuttleAdjustment = net(function (actor, p) { p = p || {}; return readP('previewShuttleAdjustment', actor, { gameId: p.gameId, shuttles: p.shuttles }); });
 
@@ -706,6 +798,7 @@ var BadmintonApiAdapter = (function () {
         : codes.indexOf('BUSY_ELSEWHERE') !== -1 ? 'waiting' : codes.indexOf('REST_GAP') !== -1 ? 'restRound' : 'blocked';
       return { state: st, message: r.callable ? 'พร้อมเรียก' + (r.restGap && r.restGap.waivedForShortage ? ' (คนพร้อมไม่พอสำหรับเว้นรอบ)' : '') : msg };
     }
+    function courtCountOf(d) { var n = d && +d.courtCount; return n >= 1 && n <= 4 ? Math.floor(n) : 4; }
     function buildMatching(mvData, qdData) {
       var now = nowFn(), cs = mvData.callSeq || 0;
       var prefs = mvData.prefs || [], pmap = {};
@@ -744,7 +837,9 @@ var BadmintonApiAdapter = (function () {
           mixedType: pr ? pr.mixedType || null : null, conditions: condList(pr), prefs: pr || null };
       }).sort(function (a, b) { return a.memberId < b.memberId ? -1 : 1; });
       return { sessionId: mvData.sessionId, callSeq: cs, queueVersion: mvData.queueVersion, now: now, max: QUEUE_MAX, levels: levels.LEVELS.slice(),
-        players: players, queue: queued, active: active, freeCourts: [1, 2, 3, 4].filter(function (c) { return !held[c]; }),
+        // R3-AF (105): เสนอเฉพาะสนามที่เปิดของรอบ 1..courtCount (เซิร์ฟเวอร์รุ่นเก่าไม่มีช่อง = 4 สนาม; server ตรวจซ้ำ COURT_NOT_IN_SESSION)
+        courtCount: courtCountOf(mvData), freeCourts: [1, 2, 3, 4].filter(function (c) { return c <= courtCountOf(mvData) && !held[c]; }),
+        players: players, queue: queued, active: active,
         suggestedCallGameId: nx && nx.game ? nx.game.gameId : null,
         organizerBans: (mvData.organizerBans || []).map(function (b) { return { banId: b.banId, a: b.memberA, b: b.memberB }; }),
         waivers: mvData.waivers || [], detailAvailable: !!qdData,
@@ -1014,6 +1109,7 @@ var BadmintonApiAdapter = (function () {
     api.SLIP_MAX_BYTES = 2 * 1024 * 1024;
     api.userTerms = userTerms;
     api.errorKind = errorKind;
+    api.roleErrorText = roleErrorText;
     // R3-Y โหมดจริง: ไม่มีเซิร์ฟเวอร์จำลอง → เครื่องมือทดสอบที่แตะข้อมูลจำลองคืนค่าว่าง (ไม่ล่ม ไม่แตะข้อมูลจริง)
     if (gas) {
       ['exportState', 'demoSlip'].forEach(function (k) { api.devtools[k] = function () { return null; }; });
@@ -1051,7 +1147,8 @@ var BadmintonApiAdapter = (function () {
   };
 
   return { SLIP_REASON: SLIP_REASON, createAdapter: createAdapter, thaiStatusText: thaiStatusText, ROLE_ACTIONS: ROLE_ACTIONS, localCan: localCan, hints: hints, COND_LABEL: COND_LABEL, PAIR_LABEL: PAIR_LABEL,
-    describeError: describeError, userTerms: userTerms, errorKind: errorKind, COMMANDS: COMMANDS, slipUploadErrorText: slipUploadErrorText };
+    describeError: describeError, userTerms: userTerms, errorKind: errorKind, COMMANDS: COMMANDS, slipUploadErrorText: slipUploadErrorText,
+    roleErrorText: roleErrorText, ROLE_TH_NAME: ROLE_TH_NAME, schemaOutdatedText: schemaOutdatedText };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = BadmintonApiAdapter;
