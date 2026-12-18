@@ -91,6 +91,8 @@
     early: typeof auth.hasEarlyToken === 'function' && auth.hasEarlyToken(),
     isLeaving: auth.isLeaving,
     isStopped: auth.isStopped || function () { return false; },
+    /** QA-60: หยุดเพราะไม่ได้ ID token (ล็อกอินใหม่ไม่ช่วย) — app.js ใช้เลือกข้อความจออธิบาย (43) และไม่แสดงปุ่ม "ล็อกอินใหม่" */
+    isNoToken: auth.isNoToken || function () { return false; },
     loginNow: auth.loginNow || function () { return false; },
     /** ปุ่ม "ลองใหม่" เมื่อเริ่ม LIFF ไม่สำเร็จ/หมดเวลา: โหลดหน้าใหม่ (เริ่ม LIFF ใหม่ทั้งหมด) — กดซ้ำได้ผลครั้งเดียว */
     retry: function () {

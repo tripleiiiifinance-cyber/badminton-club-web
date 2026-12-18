@@ -349,7 +349,10 @@
       var res = pair[0], extra = pair[1];
       ui.loading = false; ui.refreshing = false;
       // R3-AB: เริ่มพร้อม liff.init แล้ว LIFF ล้มเหลวระหว่างรอ → ข้อความเชื่อม LINE ไม่สำเร็จ (ไม่ทับด้วยข้อมูล)
-      if (bootError) { if (!readOnly()) ui.pageError = bootError; render(); return; } // QA-66: ดูได้อย่างเดียว = คงข้อมูลบนจอ
+      // คำตัดสิน 76: liff.init หมดเวลา/ล้มเหลวก่อนคำตอบ boot (token ในแท็บ) มาถึง แล้ว boot นี้ (รุ่นล่าสุด — seq/stale ตรวจแล้วด้านบน) สำเร็จ
+      //   → แสดงข้อมูลแบบดูได้อย่างเดียวเหมือน QA-66 (แถบ + ลองใหม่ ปุ่มคำสั่งปิด ไม่ยิงซ้ำ); ไม่สำเร็จ/ยังไม่สมัคร = กล่อง "เชื่อม LINE ไม่สำเร็จ" ตามเดิม
+      if (bootError && !readOnly() && res.ok && ui.role !== 'newcomer' && ui.pageError === bootError) { liffReadOnly = true; ui.confirm = null; ui.banner = null; }
+      else if (bootError) { if (!readOnly()) ui.pageError = bootError; render(); return; } // QA-66: ดูได้อย่างเดียว = คงข้อมูลบนจอ
       if (!res.ok) {
         // QA-60: ยืนยันตัวตนไม่ได้ + หยุดแล้ว → หน้าว่าง (ข้อความที่แถบสถานะด้านบน) ไม่ใช่แถบ "เน็ตหลุด" แม้เป็นการอัปเดตเงียบ
         if (authStopRes(res)) { ui.pageError = res; ui.banner = null; }
@@ -657,9 +660,28 @@
     return '<div class="state ' + kind + '" role="' + (kind === 'empty' ? 'status' : 'alert') + '"><div class="ico st-ico" aria-hidden="true" data-g="' + esc(t[0]) + '">' + art + '</div><h2>' + esc(t[1]) + '</h2><p class="muted">' + esc(t[2]) + '</p>' +
       (retryAct ? btn('ลองใหม่', retryAct, { cls: 'primary' }) : kind === 'offline' || kind === 'conflict' ? btn('ลองอีกครั้ง', 'reload', { cls: 'primary' }) : '') + '</div>';
   }
+  /**
+   * (43) หยุดล็อกอินอัตโนมัติแล้ว (QA-53/54) / ไม่ได้ ID token (QA-60) — เดิมหน้าว่างใต้หัว (แถบสถานะด้านบนอย่างเดียว)
+   * ตอนนี้: จออธิบายภาษาไทยว่าเกิดอะไร/ข้อมูลก๊วนไม่แสดงเพราะอะไร/ทำอะไรต่อ (ไม่ซ้ำข้อความของแถบ ไม่มีรหัสภายใน ไม่มีป้ายบทบาท)
+   * + ปุ่ม "ล็อกอินใหม่" (HOST.loginNow กดเองเท่านั้น กดซ้ำ = ครั้งเดียว) เฉพาะหยุดล็อกอินอัตโนมัติ; ไม่ได้ ID token = ไม่มีปุ่ม (ล็อกอินใหม่ไม่ช่วย)
+   */
+  var reloginGoing = false;
+  function authStopFrame() {
+    var noTok = typeof HOST.isNoToken === 'function' && HOST.isNoToken();
+    var body = noTok
+      ? ['ยังเข้าใช้งานไม่ได้', 'LINE ไม่ได้ส่งข้อมูลยืนยันตัวตนมาให้ ระบบจึงยังไม่แสดงข้อมูลก๊วน', 'แจ้งผู้ดูแลก๊วนให้ตรวจการตั้งค่าล็อกอิน LINE แล้วค่อยเปิดหน้านี้ใหม่จากลิงก์ในกลุ่ม LINE']
+      : ['ยังเข้าใช้งานไม่ได้', 'ระบบยืนยันบัญชี LINE ของคุณไม่ได้ จึงหยุดล็อกอินให้อัตโนมัติ และยังไม่แสดงข้อมูลก๊วน', 'กด "ล็อกอินใหม่" ด้านล่าง ถ้ายังเข้าไม่ได้ ปิดหน้านี้แล้วเปิดใหม่จากลิงก์ในกลุ่ม LINE หรือแจ้งผู้ดูแลก๊วน'];
+    var canLogin = !noTok && typeof HOST.loginNow === 'function';
+    return '<div class="state auth-stop" role="status"><div class="ico st-ico" aria-hidden="true">' +
+      '<svg class="st-art" viewBox="0 0 56 64" aria-hidden="true" focusable="false"><g class="st-sh"><path class="sb-sk" d="M6 12h26l-7.3 29H13.3z"/>' +
+      '<path class="sb-rb" d="M12.5 12l3.4 29M19 12v29M25.5 12l-3.4 29M8.2 21h21.6M10.4 31h17.2"/><rect class="sb-band" x="12.5" y="40" width="13" height="4" rx="1.5"/>' +
+      '<path class="sb-ck" d="M13 44h12v2.6a6 6 0 0 1-12 0z"/></g><rect class="st-mk" x="36" y="12" width="12" height="9" rx="2"/><path class="st-mk" d="M38.5 12V9a3.5 3.5 0 0 1 7 0v3"/>' +
+      '<path class="st-floor" d="M4 60h48"/></svg></div><h2>' + esc(body[0]) + '</h2><p class="muted">' + esc(body[1]) + '</p><p class="muted">' + esc(body[2]) + '</p>' +
+      (canLogin ? btn(reloginGoing ? 'กำลังไปหน้าล็อกอิน…' : 'ล็อกอินใหม่', 'auth-relogin', { cls: 'primary', disabled: reloginGoing }) : '') + '</div>';
+  }
   function pageHtml() {
     var r = ui.route;
-    if (authBlank()) return ''; // QA-53/54/60: ก่อนตรวจสิทธิ์หน้า — ยังไม่รู้ตัวตน ไม่ขึ้น "สิทธิ์ไม่พอ"
+    if (authBlank()) return authStopFrame(); // QA-53/54/60: ก่อนตรวจสิทธิ์หน้า — ยังไม่รู้ตัวตน ไม่ขึ้น "สิทธิ์ไม่พอ"
     if (ROUTES[r].roles.indexOf(ui.role) === -1) return stateFrame('forbidden', r === 'matching' ? 'หน้าจัดคู่สำหรับผู้จัดก๊วนของรอบนี้เท่านั้น (แอดมินก็เปิดไม่ได้)' : 'หน้านี้สำหรับ ' + ROUTES[r].roles.map(function (x) { return ROLE_LABEL[x]; }).join(' / ') + ' เท่านั้น');
     if (ui.preview && ui.preview !== 'conflict') return '<p class="note">ตัวอย่างสถานะ (เลือกจากเครื่องมือทดสอบ)</p>' + stateFrame(ui.preview, 'ยังไม่มีรายการในหน้า ' + ROUTES[r].label);
     if (ui.loading && !ui.view) return stateFrame('loading');
@@ -824,6 +846,8 @@
       : me.status === 'resting' ? 'กำลังพัก • กลับมาแล้วได้เวลารอเดิมคืน (ไม่นับช่วงพัก) แต่ไม่คืนชื่อในเกมล่วงหน้าเดิม'
       : me.status === 'playing' ? 'กดพักตอนนี้ = เล่นเกมนี้ให้จบ แล้วไม่ถูกจัดต่อ'
       : 'กดพักแล้วจะถูกถอนจากเกมล่วงหน้าที่ยังไม่เริ่มทั้งหมด';
+    // ดูได้อย่างเดียว (QA-66/คำตัดสิน 76): ปุ่มถูกปิด → ไม่แสดงคำอธิบายผลของการกด (ข้อสังเกต QA รอบ 16) แถบด้านบนบอกเหตุผลแล้ว
+    if (readOnly()) return '<div class="restbox ro">' + b + '</div>';
     return '<div class="restbox">' + b + '<p class="small">' + esc(note) + '</p></div>';
   }
   /**
@@ -2308,6 +2332,13 @@
   }
   var H = {
     reload: function () { load(); },
+    // (43) ปุ่ม "ล็อกอินใหม่" ในจออธิบายตอนหยุดล็อกอิน — กดเองเท่านั้น (QA-53/54) กดซ้ำ/กดพร้อมปุ่มที่แถบด้านบน = ล็อกอินครั้งเดียว (liff-auth กันซ้ำด้วย leaving)
+    'auth-relogin': function (el) {
+      if (el.disabled || reloginGoing || !authBlank() || (typeof HOST.isNoToken === 'function' && HOST.isNoToken())) return; // ไม่ได้ ID token = ล็อกอินใหม่ไม่ช่วย (QA-60)
+      reloginGoing = true; el.disabled = true; el.textContent = 'กำลังไปหน้าล็อกอิน…';
+      var went = false; try { went = !!(HOST.loginNow && HOST.loginNow()); } catch (e) { went = false; }
+      if (!went && !(HOST.isLeaving && HOST.isLeaving())) { reloginGoing = false; el.disabled = false; el.textContent = 'ล็อกอินใหม่'; }
+    },
     // R3-AA: เริ่ม LIFF ใหม่ทั้งหมด (โหลดหน้าใหม่) — ปิดปุ่มทันที กันกดซ้ำ
     'boot-retry': function (el) { if (el.disabled) return; el.disabled = true; el.textContent = 'กำลังโหลดใหม่…'; if (!(HOST.retry && HOST.retry())) { el.disabled = false; el.textContent = 'ลองใหม่'; } },
     'banner-retry': function () { if (ui.banner && ui.banner.retry) ui.banner.retry(); },

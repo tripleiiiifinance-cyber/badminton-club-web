@@ -1160,3 +1160,9 @@ body.modal-open .toasts { opacity: 0; visibility: hidden; pointer-events: none; 
   padding: calc(.6rem + var(--sa-t)) calc(1rem + var(--sa-r)) .6rem calc(1rem + var(--sa-l)); } /* แถบอยู่บนสุด: ไม่ให้ข้อความอยู่ใต้รอยบากจอ */
 .auth-status > span { flex: 1 1 14rem; min-width: 0; }
 .auth-status .auth-relogin { flex: 0 0 auto; min-height: 44px; }
+/* (43) จออธิบายตอนหยุดล็อกอินอัตโนมัติ/ไม่ได้ ID token (แทนหน้าว่าง) — ข้อความไทยยาวตัดบรรทัดได้ ปุ่มแตะง่าย */
+.state.auth-stop { overflow-wrap: anywhere; }
+.state.auth-stop .ico { background: var(--amber-soft); color: var(--amber); }
+.state.auth-stop .st-art .sb-ck { fill: var(--amber); }
+.state.auth-stop p { margin: .4rem auto 0; max-width: 32rem; line-height: 1.6; }
+.state.auth-stop .btn { margin-top: .9rem; min-height: 44px; max-width: 100%; }
