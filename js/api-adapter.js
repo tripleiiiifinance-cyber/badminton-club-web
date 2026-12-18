@@ -620,7 +620,7 @@ var BadmintonApiAdapter = (function () {
      * เซิร์ฟเวอร์รุ่นเก่าที่ไม่รู้จัก boot (UNKNOWN_VIEW) = กลับไปใช้ sessionInfo ตามเดิม
      */
     // QA-64 (คำตัดสิน 72): นับรุ่นของ boot — คำตอบของ boot ที่ถูกแทนแล้ว (เช่น token บัญชีเก่าที่มาช้ากว่า) ไม่ทับ preload/SID
-    var bootGen = 0;
+    var bootGen = 0, bootUnknown = false; // R3-AG: เซิร์ฟเวอร์รุ่นเก่าไม่รู้จัก boot → ไม่ส่ง prefetchBoot
     api.boot = net(function (actor, opts) {
       if (!gas) return readP('sessionInfo', actor);
       var o = {}; opts = opts || {};
@@ -635,6 +635,7 @@ var BadmintonApiAdapter = (function () {
       return readP('boot', actor, o).then(function (r) {
         lastTiming = timingOf(r); // R3-AG: เวลาฝั่งเซิร์ฟเวอร์ (ถ้ามี) สำหรับแถบวัดเวลา
         if (r && r.code === 'UNKNOWN_VIEW') {
+          bootUnknown = true;
           if (!current()) return { ok: false, code: 'STALE_BOOT', stale: true };
           return readP('sessionInfo', actor).then(function (x) { if (current() && x && x.ok && x.data && x.data.sessionId) SID = x.data.sessionId; return x; });
         }
@@ -677,6 +678,8 @@ var BadmintonApiAdapter = (function () {
     api.bootTiming = function () { return lastTiming ? clone(lastTiming) : null; };
     api.prefetchBoot = function (actor, opts) {
       if (!gas) return Promise.resolve({ ok: false, code: 'NOT_LIVE', merged: 0 });
+      // เซิร์ฟเวอร์ไม่รู้จัก boot / ยังไม่มีผล boot แรกในหน่วยความจำ (หมดอายุ/ถูกล้างแล้ว) = ไม่ส่ง (สลับหน้าอ่านแยกตามเดิม)
+      if (bootUnknown || !preloadFresh()) return Promise.resolve({ ok: true, merged: 0, skipped: true });
       var o = { prefetch: true }; opts = opts || {};
       ['route', 'sessionId', 'dateBkk', 'scope', 'otherId'].forEach(function (k) { if (typeof opts[k] === 'string' && opts[k]) o[k] = opts[k]; });
       var wg = writeGen;

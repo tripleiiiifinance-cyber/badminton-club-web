@@ -361,17 +361,26 @@
   /** QA-64: ผลของการโหลดที่ถูกแทนแล้ว (มีการโหลดที่ใหม่กว่า เช่นบัญชีเปลี่ยน/สลับหน้าเร็ว) — ห้ามแก้ state ใด ๆ */
   var STALE = { ok: false, code: 'STALE_LOAD', stale: true };
   /** R3-AG: boot แรกสำเร็จแล้วหรือยัง / ตัวเลือกของคำขอข้อมูลหน้าอื่นเบื้องหลังที่รอส่งหลังวาดหน้าแรก */
-  var firstBootOk = false, prefetchNext = null;
+  // prefetchP = คำขอข้อมูลหน้าอื่นที่กำลังมา (ตั้งตั้งแต่ตอนนัดส่ง) — สลับหน้าระหว่างรอ = รอผลนี้ ไม่ยิงซ้ำ
+  var firstBootOk = false, prefetchNext = null, prefetchP = null;
   function runPrefetch(po) {
-    if (!LIVE || authStopped() || bootError || ui.role === 'newcomer' || typeof api.prefetchBoot !== 'function') return;
+    if (!LIVE || authStopped() || bootError || readOnly() || ui.role === 'newcomer' || typeof api.prefetchBoot !== 'function') return Promise.resolve(null);
     PERF.mark('prefetchSend');
-    api.prefetchBoot(actor(), po).then(function (r) {
+    return api.prefetchBoot(actor(), po).then(function (r) {
       PERF.mark('prefetchRecv');
       PERF.note('prefetchMerged', r && r.merged != null ? r.merged : 0);
       if (r && r.dropped) PERF.note('prefetchDropped', true);
       if (r && r.timing) PERF.note('prefetchServer', r.timing);
       paintPerf();
-    });
+      return r;
+    }, function () { return null; });
+  }
+  function schedulePrefetch(po) {
+    // รอ liff.init ก่อน (หน้าแรกอาจขึ้นจาก token ในแท็บ): บัญชีเปลี่ยน = adapter ล้างผลแล้ว ไม่ส่ง / init ล้มเหลว = ไม่ส่ง (ดูได้อย่างเดียว)
+    var ready = HOST.ready && typeof HOST.ready.then === 'function' ? HOST.ready : Promise.resolve();
+    var p = ready.then(function () { return new Promise(function (resolve) { setTimeout(function () { resolve(runPrefetch(po)); }, 0); }); }, function () { return null; });
+    prefetchP = p;
+    p.then(function () { if (prefetchP === p) prefetchP = null; });
   }
   function sessionView(a, seq, useCache, lite) {
     if (LIVE) {
@@ -383,7 +392,7 @@
       var cached = !!useCache && typeof api.hasPreload === 'function' && api.hasPreload();
       // R3-AG: เปิดแอปครั้งแรก = ขอเฉพาะหน้าปัจจุบัน (เล็ก/เร็ว) → วาดทันที แล้วขอข้อมูลหน้าอื่นเบื้องหลัง 1 ครั้ง (load เรียกหลังวาด)
       var first = !cached && !firstBootOk && typeof api.boot === 'function';
-      // ยังเป็นตัวเลือก (HOST.splitBoot = config bootSplit:true หรือ ?split=1) จนกว่าชุดตรวจรับ "เปิดแอป = boot 1 คำขอ" จะปรับตามเจตนาใหม่
+      // คำตัดสิน (118): ค่าเริ่มในหน้าเว็บจริง (live-boot ตั้ง HOST.splitBoot; ปิดด้วย ?split=0 / config bootSplit:false)
       if (first && !lite && typeof api.prefetchBoot === 'function' && HOST.splitBoot === true) { bootOpts.prefetch = false; prefetchNext = Object.assign({}, bootOpts); delete prefetchNext.prefetch; }
       if (first) PERF.mark('bootSend');
       return (cached ? api.session(a) : typeof api.boot === 'function' ? api.boot(a, bootOpts) : api.session(a)).then(function (res) {
@@ -431,12 +440,14 @@
     var seq = ++loadSeq;
     window.__appIdle = false; // ให้ตัวจับภาพรอจนโหลดเสร็จ (รวมการอัปเดตเงียบ)
     // R3-AC: สลับหน้าจากผลในหน่วยความจำ = ไม่แสดงโครงกำลังโหลด (ไม่มีคำขอ จอเปลี่ยนทันที)
-    var fast = LIVE && !!opt2.cache && typeof api.hasPreload === 'function' && api.hasPreload();
+    // R3-AG (118): ข้อมูลหน้าอื่นเบื้องหลังยังไม่มา → แสดงโครงกำลังโหลด แล้วรอผลนั้น (ไม่ยิงคำขอแยกซ้ำ)
+    var pfWait = LIVE && !!opt2.cache && !opt2.silent && prefetchP ? prefetchP : null;
+    var fast = !pfWait && LIVE && !!opt2.cache && typeof api.hasPreload === 'function' && api.hasPreload();
     // (ตั้ง loading ไว้แต่ไม่วาด — ถ้ามีการวาดระหว่างรอมุมมองที่ไม่ได้ prefetch จะเห็นโครงกำลังโหลด ไม่ใช่ข้อมูลของหน้าเดิม)
     if (fast) { if (!opt2.silent) { ui.loading = true; ui.pageError = null; ui.animate = true; } }
     else if (!opt2.silent) { ui.loading = true; ui.pageError = null; ui.animate = true; render(); } else { ui.refreshing = true; paintRefreshing(); }
     var a = actor();
-    return sessionView(a, seq, opt2.cache, opt2.lite).then(function (res) {
+    return (pfWait ? pfWait.then(function () { return seq === loadSeq ? sessionView(a, seq, opt2.cache, opt2.lite) : STALE; }) : sessionView(a, seq, opt2.cache, opt2.lite)).then(function (res) {
       if (seq !== loadSeq || res.stale) return [STALE, null]; // QA-64: ถูกแทนแล้ว — ไม่ตั้ง ui.view
       if (!res.ok) return [res, null];
       ui.view = res.data;
@@ -487,8 +498,8 @@
       render();
       if (res.ok && firstBootOk) {
         PERF.mark('render');
-        // R3-AG: หน้าแรกขึ้นจอแล้ว → ขอข้อมูลหน้าอื่นเบื้องหลัง 1 ครั้ง (สลับหน้าก่อนผลมาถึง = อ่านแยกตามทางเดิม)
-        if (prefetchNext) { var po = prefetchNext; prefetchNext = null; setTimeout(function () { runPrefetch(po); }, 0); }
+        // R3-AG: หน้าแรกขึ้นจอแล้ว → ขอข้อมูลหน้าอื่นเบื้องหลัง 1 ครั้ง (สลับหน้าก่อนผลมาถึง = รอผลนี้ ไม่ยิงซ้ำ)
+        if (prefetchNext) { var po = prefetchNext; prefetchNext = null; schedulePrefetch(po); }
       }
     });
   }

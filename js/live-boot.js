@@ -115,8 +115,9 @@
     /** R3-AG: แสดงแถบวัดเวลาเมื่อเปิดด้วย ?debug=1 (หรือใน liff.state) */
     debug: debugOn,
     perf: P,
-    /** R3-AG: เปิดแอปครั้งแรกขอเฉพาะหน้าปัจจุบัน แล้วขอหน้าอื่นเบื้องหลัง — เปิดด้วย config bootSplit:true หรือ ?split=1 (ทดลองวัดเทียบ) */
-    splitBoot: cfg.bootSplit === true || (function () { try { return /(?:^|[?&]|%26|%3F)split(?:=|%3D)1\b/i.test(String(window.location.search || '')); } catch (e) { return false; } })(),
+    /** R3-AG คำตัดสิน (118): ค่าเริ่ม = เปิดแอปครั้งแรกขอเฉพาะหน้าปัจจุบัน แล้วขอหน้าอื่นเบื้องหลัง 1 ครั้ง
+     *  ปิดได้ด้วย config bootSplit:false หรือ ?split=0 (วัดเทียบแบบเดิม = boot เดียวพร้อม prefetch) */
+    splitBoot: cfg.bootSplit !== false && !(function () { try { return /(?:^|[?&]|%26|%3F)split(?:=|%3D)0\b/i.test(String(window.location.search || '') + '&' + String(window.location.hash || '')); } catch (e) { return false; } })(),
     /** R3-AB: มี token ที่ยังใช้ได้จากการเปิดก่อนหน้าในแท็บนี้ → app.js โหลดข้อมูลพร้อม liff.init ได้ */
     early: typeof auth.hasEarlyToken === 'function' && auth.hasEarlyToken(),
     isLeaving: auth.isLeaving,
