@@ -1767,12 +1767,12 @@ a.ctab { text-decoration: none; }
 /* (158) ตัวสนาม = รูปสนามแบดเดิม (court-svg + ป้ายชื่อบนสนาม) ย่อขนาด: ป้ายกว้างได้เกือบครึ่งฝั่ง (เกินกล่องเสิร์ฟ — ทับเส้นในได้ ไม่ข้ามตาข่าย), ระดับมือซ่อน (แตะดูชื่อเต็ม) */
 /* (160) ป้ายชื่อเล็กลงให้สมดุลกับรูปสนามย่อ: 10.5px (ไม่ต่ำกว่า 10px) สูง 18px วางกึ่งกลางแต่ละส่วนสี่ของสนาม (SPOT_CM ใน app.js)
    กว้างได้ ≤44% ของสนาม (ศูนย์กลาง 25%/75% → ขอบป้าย 3–47% / 53–97% ไม่ข้ามตาข่าย) • รูปสนามเตี้ยลงเล็กน้อย (1340:560) ป้ายบน-ล่างยังห่างกัน ≥10px */
-.court-box.cb-cm { margin-top: 0; flex: 0 0 auto; aspect-ratio: 1340 / 560; }
+.court-box.cb-cm { margin-top: 0; flex: 0 0 auto; aspect-ratio: 1340 / 610; } /* (162) ผู้ใช้สั่ง: สัดส่วนสนามจริง (เพิ่มเฉพาะความสูง ไม่สนตำแหน่งคิวถัดไป) */
 .cb-cm .clabel { max-width: 44%; min-height: 18px; padding: 0 .28rem; font-size: 10.5px; line-height: 1.15; border-radius: 4px; letter-spacing: 0; box-shadow: 0 1px 2px rgba(10, 25, 50, .22); }
 .cb-cm .clabel .cl2 { display: none; }
 .cb-cm .clabel::before { inset: -4px -1px; }
 .cb-cm .clabel.me { box-shadow: 0 0 0 1.5px var(--lux-gold); }
-.court-box.cb-free { aspect-ratio: auto; min-height: 40px; flex: 1 1 auto; }
+.court-box.cb-free { aspect-ratio: 1340 / 610; flex: 0 0 auto; } /* (162) สนามว่างสูงเท่าสนามที่มีคนเล่น */
 .cb-free .court-svg .cl, .cb-free .court-svg .net { stroke-opacity: .45; }
 .cb-free .court-free { font-size: .9rem; }
 /* หัวกล่องบรรทัดเดียว (ไม่ตัดบรรทัด): สนาม N + เลขเกม + สถานะ — จอแคบให้ป้ายสถานะหดตัด … ก่อน */
