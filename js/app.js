@@ -371,7 +371,7 @@
     if (readOnly() && CMD_ACTS[act]) { o = Object.assign({}, o, { disabled: true, title: o.title || 'เชื่อม LINE ไม่สำเร็จ • ดูได้อย่างเดียว' }); attrs += ' data-ro="1"'; } // QA-66
     Object.keys(o.data || {}).forEach(function (k) { attrs += ' data-' + k + '="' + esc(o.data[k]) + '"'; });
     return '<button type="button" class="btn ' + (o.cls || '') + '"' + attrs + (o.disabled || busy ? ' disabled' : '') +
-      (busy ? ' aria-busy="true" data-busy="' + esc(o.busyText || 'กำลังบันทึก…') + '"' : '') +
+      (busy ? ' aria-busy="true" data-busy="' + esc(ui.pending[key] === 'sync' ? 'กำลังอัปเดต…' : o.busyText || 'กำลังบันทึก…') + '"' : '') +
       (o.title ? ' title="' + esc(o.title) + '"' : '') + (o.aria ? ' aria-label="' + esc(o.aria) + '"' : '') +
       (o.describedby ? ' aria-describedby="' + esc(o.describedby) + '"' : '') + (o.pressed != null ? ' aria-pressed="' + !!o.pressed + '"' : '') + '>' + (o.html ? label : esc(label)) + '</button>';
   }
@@ -409,8 +409,8 @@
     // R4-B: หน้าตั้งค่า = myProfile ของตนเองเท่านั้น (จำนวนคนรอยืนยันระดับนับจากรายชื่อสาธารณะใน sessionInfo — ไม่ขอเพิ่ม)
     // R4-D (145): เงื่อนไขการเล่นของฉันย้ายจากหน้าคะแนนมาหน้าตั้งค่า — prefsView ของตนเอง ขอเมื่อกด "แก้ไขเงื่อนไขการเล่น" เท่านั้น (เหมือนเดิม)
     if (r === 'settings') { var so = { profile: api.pages.register(a) }; if (ui.prefsLoadedFor === a.memberId) so.prefs = api.prefsView(a, {}); return so; }
-    if (r === 'home') return { home: evApi.home(a) };
-    if (r === 'event') return { event: evApi.event(a, { eventId: (ui.ev.form && ui.ev.form !== 'new' ? ui.ev.form : ui.ev.season) || null, divisionId: ui.ev.div || null, inv: ui.ev.inv || null }) };
+    if (r === 'home') return { home: evApi.home(a, moreFor('home')) };
+    if (r === 'event') return { event: evApi.event(a, { eventId: (ui.ev.form && ui.ev.form !== 'new' ? ui.ev.form : ui.ev.season) || null, divisionId: ui.ev.div || null, inv: ui.ev.inv || null }, moreFor('event')) };
     return {};
   }
   /** ข้อมูลรอบ + ตัวตนจากเซิร์ฟเวอร์ → view ของหน้าจอ (ป้ายสิทธิ์ใช้ซ่อนปุ่มเท่านั้น เซิร์ฟเวอร์ตรวจซ้ำทุกคำสั่ง) */
@@ -446,17 +446,24 @@
     prefetchP = p;
     p.then(function () { if (prefetchP === p) prefetchP = null; });
   }
+  /** ตัวเลือก boot ของหน้าปัจจุบัน — ใช้ทั้ง boot และ refresh ที่ขอมากับคำสั่ง (แชท 24) */
+  function bootOptsNow() {
+    var o = { route: ui.route === 'settings' ? 'register' : ui.route, dateBkk: ui.route === 'history' ? ui.hist.date : null, scope: ui.route === 'table' ? ui.tb.scope : null, otherId: ui.route === 'table' ? ui.tb.other || null : null };
+    // R4: หน้าประลองยุทธขอ Season ที่เลือก + คำเชิญจากลิงก์ในคำขอเดียว (ไม่ระบุ = รายการปัจจุบัน)
+    if (ui.route === 'event') { var evq = (ui.ev.form && ui.ev.form !== 'new' ? ui.ev.form : ui.ev.season) || null; if (evq) o.eventId = evq; if (ui.ev.inv) o.inv = ui.ev.inv; }
+    return o;
+  }
+  // แชท 24: คำสั่งขอข้อมูลหน้าปัจจุบันกลับมาในคำตอบเดียว (contracts "แชท 24" ข้อ 2) — ไม่ต้อง boot ซ้ำหลังกด
+  if (LIVE && typeof api.setRefreshOpts === 'function') api.setRefreshOpts(function () { return ui.role === 'newcomer' ? null : bootOptsNow(); });
   function sessionView(a, seq, useCache, lite) {
     if (LIVE) {
       // R3-AB: มุมมองรวม boot = 1 คำขอ (sessionInfo + มุมมองของหน้านี้) — pageRequest ด้านล่างได้ผลจากหน่วยความจำของ adapter ไม่ยิงซ้ำ
       // R3-AC: สลับหน้า/ตัวกรอง (useCache) และผล boot+prefetch ยังใช้ได้ → sessionInfo จากหน่วยความจำ (0 คำขอ); อัปเดตเงียบ/ลองใหม่/หลังคำสั่ง = boot ใหม่เสมอ
       // R4-B: หน้าตั้งค่าใช้ myProfile ชุดเดียวกับหน้า register (เซิร์ฟเวอร์ส่งในคำขอ boot เดียว)
-      var bootOpts = { route: ui.route === 'settings' ? 'register' : ui.route, dateBkk: ui.route === 'history' ? ui.hist.date : null, scope: ui.route === 'table' ? ui.tb.scope : null, otherId: ui.route === 'table' ? ui.tb.other || null : null };
-      // R4: หน้าประลองยุทธขอ Season ที่เลือก + คำเชิญจากลิงก์ในคำขอเดียว (ไม่ระบุ = รายการปัจจุบัน)
-      if (ui.route === 'event') { var evq = (ui.ev.form && ui.ev.form !== 'new' ? ui.ev.form : ui.ev.season) || null; if (evq) bootOpts.eventId = evq; if (ui.ev.inv) bootOpts.inv = ui.ev.inv; }
+      var bootOpts = bootOptsNow();
       // (101) อัปเดตเงียบทุก 20 วิ = ขอแค่หน้าปัจจุบัน (ไม่ขอ prefetch — ลดข้อมูลบนเน็ตมือถือ) adapter อัปเดตเฉพาะช่องของหน้านั้นใน map เดิม
       if (lite) bootOpts.prefetch = false;
-      var cached = !!useCache && typeof api.hasPreload === 'function' && api.hasPreload();
+      var cached = useCache === 'stale' || useCache === 'refresh' || (!!useCache && typeof api.hasPreload === 'function' && api.hasPreload()); // แชท 24: 'stale' = ข้อมูลเดิมในหน่วยความจำ (ไม่ยิงคำขอ)
       // R3-AG: เปิดแอปครั้งแรก = ขอเฉพาะหน้าปัจจุบัน (เล็ก/เร็ว) → วาดทันที แล้วขอข้อมูลหน้าอื่นเบื้องหลัง 1 ครั้ง (load เรียกหลังวาด)
       var first = !cached && !firstBootOk && typeof api.boot === 'function';
       // คำตัดสิน (118): ค่าเริ่มในหน้าเว็บจริง (live-boot ตั้ง HOST.splitBoot; ปิดด้วย ?split=0 / config bootSplit:false)
@@ -506,17 +513,29 @@
     // R3-AA: LIFF เริ่มไม่สำเร็จแล้ว → ไม่เรียกเซิร์ฟเวอร์ (ไม่มี token) คงข้อความ + ปุ่ม "ลองใหม่" ไว้
     // QA-66: ดูได้อย่างเดียว (ข้อมูลขึ้นแล้ว) → คงข้อมูลเดิม ไม่ยิงคำขอ (ไม่วน)
     if (bootError) { ui.loading = false; ui.refreshing = false; if (!readOnly()) ui.pageError = bootError; render(); return Promise.resolve(); }
+    // แชท 24: คำสั่งที่เพิ่งส่งได้ข้อมูลหน้าปัจจุบันกลับมาแล้ว (refresh) → อ่านซ้ำจากหน่วยความจำ ไม่ boot ซ้ำ (ครั้งเดียว)
+    if (LIVE && opt2.silent && !opt2.lite && !opt2.cache && typeof api.takeRefreshed === 'function' && api.takeRefreshed()) opt2 = Object.assign({}, opt2, { cache: 'refresh' });
     var seq = ++loadSeq;
     window.__appIdle = false; // ให้ตัวจับภาพรอจนโหลดเสร็จ (รวมการอัปเดตเงียบ)
     // R3-AC: สลับหน้าจากผลในหน่วยความจำ = ไม่แสดงโครงกำลังโหลด (ไม่มีคำขอ จอเปลี่ยนทันที)
     // R3-AG (118): ข้อมูลหน้าอื่นเบื้องหลังยังไม่มา → แสดงโครงกำลังโหลด แล้วรอผลนั้น (ไม่ยิงคำขอแยกซ้ำ)
     var pfWait = LIVE && !!opt2.cache && !opt2.silent && prefetchP ? prefetchP : null;
     var fast = !pfWait && LIVE && !!opt2.cache && typeof api.hasPreload === 'function' && api.hasPreload();
+    // แชท 24 (หน้าช้า): ผลในหน่วยความจำหมดอายุแล้ว (≤ 5 นาที) → วาดข้อมูลเดิมทันที แล้วอัปเดตเงียบ 1 คำขอ (stale-while-revalidate)
+    //   ข้อมูลเดิมไม่ครบสำหรับหน้านี้ (STALE_MISS) = กลับไปโครงกำลังโหลด + โหลดปกติ
+    var swr = !pfWait && !fast && LIVE && opt2.cache === true && !opt2.silent && !opt2.noStale && typeof api.hasStale === 'function' && api.hasStale();
     // (ตั้ง loading ไว้แต่ไม่วาด — ถ้ามีการวาดระหว่างรอมุมมองที่ไม่ได้ prefetch จะเห็นโครงกำลังโหลด ไม่ใช่ข้อมูลของหน้าเดิม)
-    if (fast) { if (!opt2.silent) { ui.loading = true; ui.pageError = null; ui.animate = true; } }
+    // แชท 24: ข้อมูลยังไม่ครบในรอบงานเดียวกัน (มีคำขอ เช่น eventAdminView/วันที่ในประวัติ) → วาดโครงกำลังโหลด + ไฮไลต์แท็บใหม่ทันที ไม่ค้างหน้าเดิม
+    if (fast || swr) {
+      if (!opt2.silent) {
+        ui.loading = true; ui.pageError = null; ui.animate = true;
+        setTimeout(function () { if (seq === loadSeq && ui.loading) render(); }, 0);
+      }
+    }
     else if (!opt2.silent) { ui.loading = true; ui.pageError = null; ui.animate = true; render(); } else { ui.refreshing = true; paintRefreshing(); }
-    var a = actor();
-    return (pfWait ? pfWait.then(function () { return seq === loadSeq ? sessionView(a, seq, opt2.cache, opt2.lite) : STALE; }) : sessionView(a, seq, opt2.cache, opt2.lite)).then(function (res) {
+    var a = swr ? staleActor() : actor();
+    var progressive = !opt2.silent;
+    return (pfWait ? pfWait.then(function () { return seq === loadSeq ? sessionView(a, seq, opt2.cache, opt2.lite) : STALE; }) : sessionView(a, seq, swr ? 'stale' : opt2.cache, opt2.lite)).then(function (res) {
       if (seq !== loadSeq || res.stale) return [STALE, null]; // QA-64: ถูกแทนแล้ว — ไม่ตั้ง ui.view
       if (!res.ok) return [res, null];
       ui.view = res.data;
@@ -524,12 +543,18 @@
       // R3-AB: ยังไม่สมัคร = ฟอร์มสมัครว่างทันที (เซิร์ฟเวอร์ตอบ NOT_REGISTERED แล้ว ไม่ต้องถาม myProfile ซ้ำ)
       if (LIVE && ui.role === 'newcomer' && ui.route === 'register') return [res, { register: { ok: false, code: 'NOT_REGISTERED' } }];
       if (noSession() && NEEDS_SID[ui.route]) return [res, {}]; // R3-AF: ยังไม่มีรอบเปิด → หน้าที่ต้องมีรอบไม่ขอข้อมูล (จอชวนแอดมินเปิดรอบ)
-      var req = pageRequest(LIVE ? actor() : a), keys = Object.keys(req); // โหมดจริง: รู้ memberId หลัง sessionInfo (ผลจาก boot ในหน่วยความจำ)
+      curLoad = { seq: seq, route: ui.route, progressive: progressive };
+      var req = pageRequest(LIVE ? (swr ? staleActor() : actor()) : a), keys = Object.keys(req); // โหมดจริง: รู้ memberId หลัง sessionInfo (ผลจาก boot ในหน่วยความจำ)
+      curLoad = null;
       return Promise.all(keys.map(function (k) { return req[k]; })).then(function (vals) {
         var o = {}; keys.forEach(function (k, i) { o[k] = vals[i]; }); return [res, o];
       });
     }).then(function (pair) {
       if (seq !== loadSeq) return; // QA-64: การโหลดที่ถูกแทนไม่ล้าง preload ของการโหลดใหม่ และไม่แก้จอ
+      // แชท 24: ข้อมูลเดิมไม่ครบสำหรับหน้านี้ → โหลดปกติ (โครงกำลังโหลดขึ้นแล้ว)
+      if (swr && (pair[0].code === 'STALE_MISS' || Object.keys(pair[1] || {}).some(function (k) { return pair[1][k] && pair[1][k].code === 'STALE_MISS'; }))) {
+        return load(Object.assign({}, opt2, { noStale: true }));
+      }
       // R3-AC: ไม่ล้างผล boot หลังโหลดเสร็จแล้ว — สลับหน้า/ตัวกรองใช้ผล prefetch ในหน่วยความจำ (adapter ล้างเองเมื่อมีคำสั่งเขียน/boot ใหม่/หมดอายุ)
       var res = pair[0], extra = pair[1];
       ui.loading = false; ui.refreshing = false;
@@ -581,7 +606,36 @@
         // R3-AG: หน้าแรกขึ้นจอแล้ว → ขอข้อมูลหน้าอื่นเบื้องหลัง 1 ครั้ง (สลับหน้าก่อนผลมาถึง = รอผลนี้ ไม่ยิงซ้ำ)
         if (prefetchNext) { var po = prefetchNext; prefetchNext = null; schedulePrefetch(po); }
       }
+      // แชท 24: วาดจากข้อมูลเดิมแล้ว → อัปเดตเงียบ (boot เต็ม 1 คำขอ เท่ากับการสลับหน้าเมื่อ map หมดอายุแบบเดิม) — ระหว่างนี้หัวหน้าขึ้น "กำลังอัปเดต…"
+      if (swr && res.ok) return load({ silent: true });
     });
+  }
+  /** แชท 24: ตัวตนเดิม + ป้าย "อ่านจากหน่วยความจำเท่านั้น" (adapter ไม่ยิงคำขอ; ไม่ส่งถึงเซิร์ฟเวอร์) */
+  function staleActor() { return Object.assign({}, actor(), { __stale: true }); }
+  /**
+   * แชท 24 วาดทยอย: Home/ประลองยุทธของผู้จัด — ส่วนสมาชิกขึ้นก่อน เครื่องมือผู้จัดตามมาเมื่อ eventAdminView มาถึง
+   * ใช้กับการเปิด/สลับหน้า (ไม่ใช่การอัปเดตเงียบ — แบบนั้นรอผลเต็มเหมือนเดิม ไม่กะพริบ)
+   */
+  var curLoad = null, moreN = 0;
+  function idleNow() { return !ui.loading && !Object.keys(ui.pending).length && !moreN; }
+  function moreFor(k) {
+    var L0 = curLoad;
+    if (!LIVE || !L0 || !L0.progressive) return null;
+    return function (p) {
+      moreN++;
+      Promise.resolve(p).then(null, function () { return null; }).then(function (r) {
+        moreN--;
+        var d = ui.page[k];
+        var waiting = d && (k === 'event' ? d.adminPending : d.organizer && d.organizer.pending);
+        if (L0.seq !== loadSeq || ui.route !== L0.route || !waiting) { window.__appIdle = idleNow(); return; }
+        if (r && r.code === 'STALE_MISS') { window.__appIdle = idleNow(); return; } // วาดจากข้อมูลเดิม — การอัปเดตเงียบที่ตามมาเติมให้
+        r = r && evOld(r);
+        if (r && r.ok) ui.page[k] = r.data;
+        else if (k === 'event') { d.adminPending = false; d.adminErr = true; }
+        else { d.organizer.pending = false; d.organizer.err = true; }
+        render();
+      });
+    };
   }
   function paintRefreshing() {
     var el = document.getElementById('refresh-ind');
@@ -611,7 +665,10 @@
           if (res.notices && res.notices.length && ui.role === 'organizer') toast(res.notices.map(function (n) { return n.message; }).slice(0, 2).join(' • '));
           saveState();
           if (after) after(res);
-          return load({ silent: true }).then(function () { return res; });
+          // แชท 24: บันทึกสำเร็จแล้ว แต่จอยังเป็นข้อมูลก่อนคำสั่งจนกว่าการอ่านซ้ำ (1 คำขอ) จะมาถึง → ปุ่มคง "กำลังอัปเดต…" กันกดซ้ำบนข้อมูลเก่า
+          ui.pending[key] = 'sync'; render();
+          return load({ silent: true }).then(function () { if (ui.pending[key] === 'sync') { delete ui.pending[key]; render(); } return res; },
+            function (e) { if (ui.pending[key] === 'sync') { delete ui.pending[key]; render(); } throw e; });
         }
         if (res && res.code !== 'NETWORK') saveState();
         // QA-60: กดคำสั่งตอนยืนยันตัวตนไม่ได้และหยุดแล้ว → หน้าว่าง ข้อความที่แถบสถานะอย่างเดียว (ไม่ขึ้นแถบ "บันทึกไม่ได้" ซ้ำ)
@@ -925,16 +982,18 @@
     // R4-B: หน้าระดับมือของแอดมิน (รายชื่อ + บทบาท) ใช้ชื่อหน้าตามที่ผู้ใช้เห็นในหน้าตั้งค่า
     if (ui.route === 'members' && isAdmin() && ui.mview !== 'levels') R = Object.assign({}, R, { label: 'ระดับมือ / บทบาท' });
     var enter = ui.animate && !ui.loading;
-    app.innerHTML = header() + '<main id="main"' + (enter ? ' class="enter"' : '') + '><div class="pagehead"><span class="ph-ico" aria-hidden="true">' + icon(R.icon, 'ico') + '</span>' +
+    // แชท 24: หน้าโปรแกรมแบบกระชับ (ไม่ใช่ผู้จัด) — แท็บย่อยบอกชื่อหน้าแล้ว จึงซ่อนหัวหน้าแบบมองไม่เห็น (h1 ยังอยู่ให้โปรแกรมอ่านจอ) ให้เห็นคิวแรกโดยไม่ต้องเลื่อน
+    var phCm = ui.route === 'program' && compactCourts() && !!progTabsHtml();
+    app.innerHTML = header() + '<main id="main"' + (enter || phCm ? ' class="' + (enter ? 'enter' : '') + (phCm ? (enter ? ' ' : '') + 'prog-cm' : '') + '"' : '') + '><div class="pagehead' + (phCm ? ' ph-cm' : '') + '"><span class="ph-ico" aria-hidden="true">' + icon(R.icon, 'ico') + '</span>' +
       '<div class="ph-text"><h1>' + esc(R.label) + '</h1></div><span id="refresh-ind" class="refreshing" aria-live="polite"></span></div>' +
-      bannerHtml() + pageHtml() +
+      progTabsHtml() + bannerHtml() + pageHtml() +
       // R3-AG: ป้ายรุ่น (แตะ 5 ครั้ง = เปิด/ปิดแถบวัดเวลา) — หน้าเว็บจริงเท่านั้น
       (LIVE ? '<p class="ver-line"><button type="button" class="ver-tag" data-act="ver-tap" aria-label="รุ่นหน้าเว็บ ' + esc(APP_VER) + '">รุ่น ' + esc(APP_VER) + '</button></p>' : '') +
       '</main>' + navHtml();
     if (enter) ui.animate = false; // เล่นแอนิเมชันเข้าเฉพาะตอนเปิดหน้า ไม่เล่นซ้ำทุกครั้งที่อัปเดต
     if (fk) { var el = app.querySelector('[data-fk="' + fk + '"]'); if (el) { el.focus(); if (selS !== null && el.setSelectionRange) try { el.setSelectionRange(selS, selS); } catch (e) { /* ignore */ } } }
     paintRefreshing(); renderModal(); centerMyShuttle(); paintPerf();
-    window.__appIdle = !ui.loading && !Object.keys(ui.pending).length;
+    window.__appIdle = idleNow();
   }
   function renderModal() {
     var root = document.getElementById('modal-root');
@@ -988,14 +1047,14 @@
   }
   // ตำแหน่งป้าย: กึ่งกลางกล่องเสิร์ฟ (ระหว่างเส้นเสิร์ฟยาวคู่กับเส้นเสิร์ฟสั้น และระหว่างเส้นข้างกับเส้นกลาง) — ไม่ทับเส้น
   var SPOT = [[274, 175], [274, 435], [CW - 274, 175], [CW - 274, 435]];
-  function courtLabel(id, i, players, gid) {
+  function courtLabel(id, i, players, gid, flow) {
     var x = SPOT[i][0] / CW * 100, y = SPOT[i][1] / CH * 100;
     var p = id ? players[id] || {} : null;
-    var style = 'left:' + x.toFixed(2) + '%;top:' + y.toFixed(2) + '%';
-    if (!id) return '<span class="clabel vac" style="' + style + '">ว่าง</span>';
+    var style = flow ? '' : 'left:' + x.toFixed(2) + '%;top:' + y.toFixed(2) + '%'; // แชท 24: flow = กล่องสนามกระชับ (เรียงตามแถว ไม่วางตำแหน่งบนรูปสนาม)
+    if (!id) return '<span class="clabel vac"' + (style ? ' style="' + style + '"' : '') + '>ว่าง</span>';
     var mine = LIVE ? !!id && id === myId() : ui.role === 'player' && id === ui.persona;
     var full = (p.nickname || id) + ' · ' + (p.level || '?');
-    return '<button type="button" class="clabel' + (mine ? ' me' : '') + '" style="' + style + '" data-act="clabel" data-g="' + esc(gid) + '" data-id="' + esc(id) + '" aria-label="' + esc(full + ' (แตะเพื่อดูชื่อเต็ม)') + '">' +
+    return '<button type="button" class="clabel' + (mine ? ' me' : '') + '"' + (style ? ' style="' + style + '"' : '') + ' data-act="clabel" data-g="' + esc(gid) + '" data-id="' + esc(id) + '" aria-label="' + esc(full + ' (แตะเพื่อดูชื่อเต็ม)') + '">' +
       '<span class="cn">' + esc(p.nickname || id) + '</span><span class="cl2"> · ' + esc(p.level || '?') + '</span></button>';
   }
   /** ทีมเป็นรายการคน {memberId,nickname,level} หรือ memberId (หน้าผู้จัด) → คน */
@@ -1030,7 +1089,32 @@
       '<div class="mu-mid">' + (ss ? esc(ss.text) : 'VS') + '</div>' + pair(B, r === 'B') + '</div>';
   }
   function ps2text(team, P) { return team.map(function (x) { var p = asPerson(x, P); return p ? p.nickname + ' (' + (p.level || '?') + ')' : 'ว่าง'; }).join(' - '); }
+  /**
+   * แชท 24 (คำตัดสิน 151 + ผู้ใช้สั่งเพิ่ม): กล่องสนามแบบกระชับ 2 คอลัมน์ (สนาม 1|2, 3|4) เฉพาะมุมมองที่ไม่ใช่ผู้จัดของรอบ
+   *  (สมาชิก/แขก/คนเก็บเงิน/แอดมิน) — ผู้จัดของรอบใช้กล่องแบบเดิมทุกอย่าง (ต้องกดปุ่มเยอะ)
+   *  หัว: เลขสนาม + เกมที่ + สถานะ บรรทัดเดียว • ตัวสนามสีพื้นสนาม: ทีมบน / ตาข่าย VS / ทีมล่าง (ชื่อยาวตัดด้วย …, ระดับมือซ่อน)
+   *  แตะชื่อ = แผงชื่อเต็ม + ระดับ กว้างเต็มแถวใต้คู่สนาม (ไม่ดันความสูงกล่อง) • สนามว่าง = กล่องเตี้ย "ว่าง"
+   */
+  function compactCourts() { return ui.role !== 'organizer'; }
+  function courtCardCompact(c) {
+    var busy = c.status !== 'free';
+    var players = {};
+    c.teamA.concat(c.teamB).forEach(function (p) { if (p) players[p.memberId] = p; });
+    // กล่องกระชับ: ป้ายสถานะสั้น (ไม่ตัดคำในคอลัมน์แคบ 360px) — ชื่อเต็มของสถานะอยู่ใน title
+    var stShort = c.status === 'playing' ? 'เล่นอยู่' : c.status === 'called' ? 'เรียกแล้ว' : c.statusText;
+    // หัวกล่องบรรทัดเดียว: สนาม + สถานะสั้น • เลขเกมย้ายไปกลางตาข่าย (ประหยัดความสูง ให้เห็นคิวแรกโดยไม่ต้องเลื่อน)
+    var head = '<header><h3>สนาม ' + c.courtId + (busy && gameNo(c) ? '<span class="sr-only"> ' + gameNo(c) + '</span>' : '') + '</h3>' + (busy ? '<span title="' + esc(c.statusText) + '">' + badge(stShort, c.status === 'playing' ? 'b-play' : 'b-reserved') + '</span>' : '') + '</header>';
+    var ids = busy ? [c.teamA[0], c.teamA[1], c.teamB[0], c.teamB[1]].map(function (p) { return p ? p.memberId : null; }) : [];
+    var lab = function (i) { return courtLabel(ids[i], i, players, c.gameId, true); };
+    var body = busy ? '<div class="court-mini"><div class="cm-team">' + lab(0) + lab(1) + '</div><div class="cm-net" aria-hidden="true"><span>' + (gameNo(c) ? esc(gameNo(c)) : 'VS') + '</span></div>' +
+      '<div class="cm-team">' + lab(2) + lab(3) + '</div></div>' : '<div class="court-mini free"><span class="court-free">ว่าง</span></div>';
+    var open = busy && ui.prog.open[c.gameId];
+    return '<article class="card court cm' + (busy ? '' : ' free') + (open ? ' open' : '') + '" data-court="' + c.courtId + '">' + head + (busy ? evTagHtml(c) : '') + body +
+      (c.needsReplacement ? '<p class="small cm-repl">' + badge('ต้องหาคนแทน', 'b-warn') + '</p>' : '') + '</article>' +
+      (open ? '<div class="fullnames court-full" role="status"><p class="small muted">สนาม ' + c.courtId + ' • ชื่อเต็มและระดับมือ</p>' + matchup(c.teamA, c.teamB, { me: meId() }) + '</div>' : '');
+  }
   function courtCard(c) {
+    if (compactCourts()) return courtCardCompact(c);
     var busy = c.status !== 'free';
     var players = {};
     c.teamA.concat(c.teamB).forEach(function (p) { if (p) players[p.memberId] = p; });
@@ -1059,7 +1143,7 @@
       '<div class="qbody">' + matchup(q.teamA, q.teamB, { me: meId() }) +
       '<div class="qmeta">' + evTagHtml(q) + (gameNo(q) ? badge(gameNo(q), 'b-muted') : '') + st + (q.label ? badge(q.label, 'b-muted') : '') + (q.needsReplacement ? badge('ต้องหาคนแทน', 'b-warn') : '') + (q.waitingForPlayers ? badge('รอผู้เล่นจากสนามอื่น', 'b-warn') : '') + '</div></div></li>';
   }
-  function restControl(me) {
+  function restControl(me, parts) {
     // ปุ่มเดียว "พัก" / "กลับมาเล่น" (P2) — กดพักระหว่างเล่น = เล่นเกมนี้จนจบแล้วไม่ถูกจัดต่อ
     if (!me || !me.status) return '';
     var key = 'rest:' + me.memberId;
@@ -1073,6 +1157,7 @@
       : me.status === 'playing' ? 'กดพักตอนนี้ = เล่นเกมนี้ให้จบ แล้วไม่ถูกจัดต่อ'
       : 'กดพักแล้วจะถูกถอนจากเกมล่วงหน้าที่ยังไม่เริ่มทั้งหมด';
     // ดูได้อย่างเดียว (QA-66/คำตัดสิน 76): ปุ่มถูกปิด → ไม่แสดงคำอธิบายผลของการกด (ข้อสังเกต QA รอบ 16) แถบด้านบนบอกเหตุผลแล้ว
+    if (parts) return { b: b, note: readOnly() ? '' : note }; // แชท 24: การ์ดคิวของฉันแบบกระชับ (ปุ่มอยู่แถวหลัก คำอธิบายอยู่ในส่วนขยาย)
     if (readOnly()) return '<div class="restbox ro">' + b + '</div>';
     return '<div class="restbox">' + b + '<p class="small">' + esc(note) + '</p></div>';
   }
@@ -1266,6 +1351,39 @@
     var n = ui.role === 'organizer' && (r === 'program' || r === 'matching') ? ui.mrCount || 0 : 0;
     return n ? '<span class="nav-dot" aria-label="คำขอจัดคู่รออนุมัติ ' + n + '">' + (n > 9 ? '9+' : n) + '</span>' : '';
   }
+  /**
+   * แชท 24 (ผู้ใช้สั่ง): การ์ดคิวของฉันแบบกระชับ (มุมมองที่ไม่ใช่ผู้จัด — คู่กับกล่องสนามกระชับ) ให้เห็นคิวแรกโดยไม่ต้องเลื่อน
+   *  แถวหลัก: หัว + สถานะ, ข้อความหลัก (สนามที่เรียก/กำลังเล่น/เกมของคุณ + อีก N เกม), ปุ่มพัก/กลับมาเล่น (≥44px) • รายละเอียด (ลูกแบด/คำอธิบายผลของการกดพัก) แตะเพื่อขยาย
+   */
+  function myQueueCompact(d, me, nums, called, joinable) {
+    var q = d.queue || [], idx = -1;
+    q.some(function (x, i) { if (x.isMine) { idx = i; return true; } return false; });
+    var main = called ? 'เรียกแล้ว สนาม ' + called.courtId + ' • ไปที่สนามได้เลย'
+      : d.myCourt && d.myCourt.status === 'playing' ? 'กำลังเล่น สนาม ' + d.myCourt.courtId + (d.myCourt.gameSeq != null ? ' • เกมส์ ' + d.myCourt.gameSeq : '')
+      : null;
+    var games = nums.length ? myGamesText(d.queue, nums) : me.status === 'playing' ? (main ? 'ยังไม่มีชื่อในเกมถัดไป' : 'กำลังเล่นอยู่') : 'ยังไม่มีชื่อในคิวล่วงหน้า';
+    var ahead = idx === -1 ? '' : idx === 0 ? 'เกมถัดไปคือเกมของคุณ' : 'อีก ' + idx + ' เกมถึงคิวคุณ';
+    var rc = can('rest.self') ? restControl(me, true) : '';
+    var restBtn = rc && typeof rc === 'object' ? rc.b : '', restNote = rc && typeof rc === 'object' ? rc.note : '';
+    // คำตัดสิน 156: บรรทัดสถานะสั้นเห็นบนการ์ดเสมอ (ลงชื่อแล้ว/กลับบ้านแล้ว/ขอพักหลังเกมนี้/กำลังพัก) • คำอธิบายยาวใต้ปุ่มพัก (คำตัดสิน 76) อยู่ใน "รายละเอียด"
+    var stLine = me.status === 'registered' ? (joinable ? 'ลงชื่อแล้ว • รอผู้จัดกด "มาแล้ว" ที่สนามจึงเข้าคิว' : 'ลงชื่อแล้ว รอผู้จัดกด "มาแล้ว" เมื่อถึงสนาม')
+      : me.status === 'left' ? 'กลับบ้านแล้ว'
+      : me.restPending ? restNote // ดูได้อย่างเดียว (คำตัดสิน 76) = ไม่มีคำอธิบายผลของการกด — ป้ายสถานะบอก "ขอพัก" อยู่แล้ว
+      : me.status === 'resting' ? 'กำลังพัก • ไม่ถูกจัดลงเกมจนกว่าจะกด "กลับมาเล่น"' : '';
+    var sq = nums.length ? shuttleQueue(d.queue) : '';
+    var more = sq + (restNote && !me.restPending ? '<p class="small">' + esc(restNote) + '</p>' : '');
+    var cls = called ? ' confirmed' : me.status === 'resting' || me.restPending ? ' resting' : nums.length ? ' near' : '';
+    return '<section class="hero myq myq-cm' + cls + '" aria-labelledby="myq-t">' +
+      '<div class="myq-top"><h2 id="myq-t" class="myq-h">คิวของฉัน</h2>' + statusBadge(me.status, me.restPending) +
+        (more ? '<button type="button" class="myq-tg" data-act="myq-more" aria-expanded="' + !!ui.prog.myqOpen + '" aria-controls="myq-more">' + (ui.prog.myqOpen ? 'ซ่อน' : 'รายละเอียด') + '</button>' : '') + '</div>' +
+      '<div class="myq-main"><div class="myq-txt">' + (main ? '<p class="myq-big">' + esc(main) + '</p>' : '') +
+        '<p class="myq-big' + (main ? ' sub' : '') + '">' + esc(games) + '</p>' + (ahead ? '<p class="myq-ahead" role="status"><b>' + esc(ahead) + '</b></p>' : '') + '</div>' +
+        (restBtn ? '<div class="myq-act"><div class="restbox' + (readOnly() ? ' ro' : '') + '">' + restBtn + '</div></div>' : '') + '</div>' +
+      (stLine ? '<p class="small myq-st">' + esc(stLine) + '</p>' : '') +
+      (more && ui.prog.myqOpen ? '<div class="myq-more" id="myq-more">' + more + '</div>' : '') +
+      (joinable && me.status === 'registered' ? '<div class="btn-row">' + btn('ยกเลิกลงชื่อ', 'unjoin', { cls: 'sm ghost', key: 'join' }) + '</div>' : '') +
+      (joinable && me.status === 'left' ? '<div class="btn-row">' + btn('ลงชื่อรอบนี้อีกครั้ง', 'join', { cls: 'sm', key: 'join' }) + '</div>' : '') + '</section>';
+  }
   function pageProgram() {
     var d = ui.page.program;
     if (!d) return stateFrame('empty');
@@ -1278,6 +1396,7 @@
     if (me) {
       var nums = d.myQueueNumbers || [];
       var called = d.courts.filter(function (c) { return c.status === 'called' && has(c, me.memberId); })[0];
+      if (compactCourts()) h += myQueueCompact(d, me, nums, called, joinable); else
       h += '<section class="hero myq' + (called ? ' confirmed' : me.status === 'resting' || me.restPending ? ' resting' : nums.length ? ' near' : '') + '" aria-labelledby="myq-t">' +
         cardHead('myq-t', 'user', 'คิวของฉัน', statusBadge(me.status, me.restPending)) +
         (called ? '<p class="big-line">เรียกแล้ว สนาม ' + called.courtId + ' • ไปที่สนามได้เลย</p>' : '') +
@@ -1297,7 +1416,7 @@
       h += '<div class="btn-row join-row">' + btn('ลงชื่อรอบนี้ (ลงเล่นเอง)', 'join', { cls: 'sm', key: 'join' }) + '</div>';
     }
     h += matchRequestCard(d); // R4-C
-    h += '<section aria-labelledby="ct-t">' + cardHead('ct-t', ROUTES.program.icon, 'สนาม', '', 'h2', 'sec-head') + '<div class="courts">' +
+    h += '<section aria-labelledby="ct-t">' + cardHead('ct-t', ROUTES.program.icon, 'สนาม', '', 'h2', 'sec-head') + '<div class="courts"' + (compactCourts() ? ' data-cm="1"' : '') + '>' + // แชท 24: data-cm = กล่องสนามกระชับ (class คงเดิม — ชุดตรวจรับอ้าง class="courts")
       d.courts.map(function (c) { return courtCard(c); }).join('') + '</div></section>';
     var list = d.courts.filter(function (c) { return c.status === 'called'; }).map(function (c) { return queueRow({ teamA: c.teamA, teamB: c.teamB, isMine: me && has(c, me.memberId), needsReplacement: c.needsReplacement }, c.courtId); })
       // QA-45: ใช้เกมถัดไปจากเซิร์ฟเวอร์ (ตัวเดียวกับที่ผู้จัดเห็น รวมกฎเว้นรอบ); เซิร์ฟเวอร์รุ่นเก่าไม่ส่ง → คำนวณสำรองในจอ
@@ -2695,7 +2814,7 @@
    */
   var ROLE_NAME = window.BadmintonApiAdapter.ROLE_TH_NAME || { admin: 'แอดมิน', organizer: 'ผู้จัด', cashier: 'คนเก็บเงิน', player: 'สมาชิก' };
   /** ผลคำสั่งบทบาท: ข้อความผิดพลาดไทย (ข้อความเซิร์ฟเวอร์มีชื่อบทบาทอังกฤษ) — ไม่เปลี่ยน code */
-  function roleRes(res) { return res && res.ok === false ? Object.assign({}, res, { message: api.roleErrorText(res), errors: [] }) : res; }
+  function roleRes(res) { return res && res.ok === false && !res.thMsg ? Object.assign({}, res, { message: api.roleErrorText(res), errors: [] }) : res; }
   /** ไม่สำเร็จแบบได้คำตอบแน่นอน (ไม่ใช่เน็ตหลุด/หมดเวลา) → โหลดรายชื่อ/บทบาทล่าสุด (เช่นถอนไปบางแถวแล้ว หรือถูกแก้จากอีกเครื่อง) */
   function roleFail(res) {
     if (res && res.code !== 'NETWORK' && res.code !== 'TIMEOUT' && api.errorKind(res) !== 'conflict') setTimeout(function () { load({ silent: true }); }, 0);
@@ -2734,7 +2853,19 @@
     // (113) นับแอดมินคนสุดท้ายเฉพาะที่ล็อกอิน LINE ได้ — เซิร์ฟเวอร์รุ่นเก่าที่ไม่ส่ง hasLine = นับทุกคน
     var lineKnown = list.some(function (m) { return typeof m.hasLine === 'boolean'; });
     var admins = list.filter(function (m) { return (m.roles || []).some(function (r) { return r.role === 'admin'; }) && (!lineKnown || m.hasLine === true); }).length;
-    return { s: s, curSid: s.sessionId || null, me: myId(), full: R.full, list: list, pend: pend, lineKnown: lineKnown, adminCount: admins };
+    var rv = ui.page.roles || {};
+    return { s: s, curSid: s.sessionId || null, me: myId(), full: R.full, list: list, pend: pend, lineKnown: lineKnown, adminCount: admins,
+      standingKnown: !!(R.full && rv.standingKnown), standingVersion: rv.standingOrganizersVersion || 0 };
+  }
+  /** (152) ตัวเลือก "ผู้จัดประจำ" ในหน้าต่างแก้: { show, on(ค่าที่จะบันทึก), now(ตอนนี้), why(ปิดเพราะ) } — ซ่อนสำหรับตนเอง; ปิดสำหรับแอดมิน/คนเก็บเงิน */
+  function standingChoice(m, ctx, st, e) {
+    if (!ctx.standingKnown || m.memberId === ctx.me) return { show: false };
+    var now = !!m.standingOrganizer, on = typeof e.standing === 'boolean' ? e.standing : now, target = e.role || st.cur, why = '';
+    if (!now && (target === 'admin' || target === 'cashier' || st.cur === 'admin' || st.cur === 'cashier')) why = (st.cur === 'admin' || target === 'admin' ? 'แอดมิน' : 'คนเก็บเงิน') + 'เป็นผู้จัดประจำพร้อมกันไม่ได้ (1 คน 1 บทบาทพิเศษ)';
+    // QA (แชท 24): เป็นผู้จัดประจำอยู่แล้วเปลี่ยนเป็นแอดมิน/คนเก็บเงิน → เอาติ๊กออกให้อัตโนมัติ (ถอนก่อน แล้วค่อยเปลี่ยนบทบาท — ไม่ชน ROLE_CONFLICT)
+    var auto = now && target !== st.cur && (target === 'admin' || target === 'cashier');
+    if (auto) return { show: true, on: false, now: now, why: 'เปลี่ยนเป็น' + (target === 'admin' ? 'แอดมิน' : 'คนเก็บเงิน') + ' — 1 คน 1 บทบาทพิเศษ', auto: true };
+    return { show: true, on: on && !why, now: now, why: why };
   }
   function memberLevel(m, ctx) {
     var p = ctx.pend[m.memberId];
@@ -2766,6 +2897,11 @@
         else if (older) chips.push(badge(ROLE_NAME[k] + ' • รอบอื่น ' + older + ' รอบ', cls));
       });
       if (m.cashierInherited) chips.push(badge('คนเก็บเงิน • ใช้คนเดิมจากรอบก่อน', 'b-muted'));
+      // (152) ผู้จัดประจำ (ไม่อยู่ใน roles[]) — ชนกับบทบาทอื่น (แก้ชีตมือ/คนเก็บเงินที่จำไว้) = ยังไม่มีผล
+      if (m.standingOrganizer) {
+        chips.push(badge('ผู้จัดประจำ', 'b-play'));
+        if (m.standingOrganizer.effective === false) chips.push(badge('ชนกับบทบาทอื่น ยังไม่มีผล', 'b-warn'));
+      }
       if (!chips.length && !isGuest(m)) chips.push(badge('สมาชิก', 'b-muted'));
     }
     if (isGuest(m)) chips.unshift(badge('แขก', 'b-guest'));
@@ -2777,7 +2913,7 @@
     var ctx = memberCtx(), list = ctx.list;
     var q = normNick(ui.roleQ || ''), f = { special: 1, guest: 1, pending: 1 }[ui.roleF] ? ui.roleF : 'all';
     if (f === 'special' && !ctx.full) f = 'all';
-    var withRole = ctx.full ? list.filter(function (m) { return (m.roles || []).length || m.cashierInherited; }) : [];
+    var withRole = ctx.full ? list.filter(function (m) { return (m.roles || []).length || m.cashierInherited || m.standingOrganizer; }) : [];
     var guests = list.filter(isGuest), pending = list.filter(function (m) { return memberLevel(m, ctx).pending; });
     var base = f === 'special' ? withRole : f === 'guest' ? guests : f === 'pending' ? pending : list;
     var shown = q ? base.filter(function (m) { return normNick(plainName(m.memberId)).indexOf(q) !== -1; }) : base;
@@ -2824,6 +2960,16 @@
   function meditSteps(m, ctx, st, e) {
     var steps = [], s = ctx.s, curSid = ctx.curSid;
     var target = e.role || st.cur;
+    // (152) ผู้จัดประจำ: ถอนก่อนเปลี่ยนบทบาท / ตั้งหลังเปลี่ยนบทบาท (ห้ามใช้ revokeRole — ไม่มี roleId)
+    var sc = standingChoice(m, ctx, st, e), soStep = null;
+    if (sc.show && sc.on !== sc.now) {
+      soStep = { kind: 'standing', label: sc.on ? 'ตั้งเป็นผู้จัดประจำ (ทุกรอบตั้งแต่วันนี้)' : 'ถอนผู้จัดประจำ', run: function (a, cid) {
+        return Promise.resolve(api.setStandingOrganizer(a, { memberId: m.memberId, standing: sc.on, expectedVersion: ctx.standingVersion, commandId: cid })).then(function (r) {
+          return r && r.ok === false ? Object.assign({}, r, { message: api.standingErrorText(r), errors: [], thMsg: true }) : r;
+        });
+      } };
+      if (!sc.on) steps.push(soStep);
+    }
     if (ctx.full ? target !== st.cur : !!target && target !== 'member') {
       Object.keys(st.g).forEach(function (k) {
         if (k === target) return;
@@ -2841,6 +2987,7 @@
         return vP.then(function (v) { return api.setSessionCashier(a, { sessionId: curSid, memberId: m.memberId, expectedVersion: v, commandId: cid }); });
       } });
     }
+    if (soStep && sc.on) steps.push(soStep);
     var was = isGuest(m) ? 'guest' : 'member', t = e.type || was;
     if (t !== was) steps.push({ kind: 'type', label: 'เปลี่ยนเป็น' + (t === 'guest' ? 'แขก' : 'สมาชิก'), run: function (a, cid) { return api.setMemberType(a, { memberId: m.memberId, memberType: t, commandId: cid }); } });
     var p = ctx.pend[m.memberId];
@@ -2870,6 +3017,16 @@
         if (newAdmin) h += '<p class="note warn" role="note">คำเตือน: ' + esc(name) + ' จะได้สิทธิ์แอดมินเต็ม — มอบและถอนบทบาทของทุกคน (รวมของคุณ) ยืนยันระดับมือ และแก้ผลเกม • มอบให้เฉพาะคนที่ไว้ใจเท่านั้น</p>';
     if (selfDrop) h += '<p class="note warn" role="note">คำเตือน: คุณกำลังถอนแอดมินของตัวเอง • จะเสียสิทธิ์แอดมินทันทีและตั้งกลับเองไม่ได้ • ยังลงเล่นได้เหมือนสมาชิก</p>';
     h += '</fieldset>';
+    // (152) ผู้จัดประจำ — ซ่อนสำหรับตนเอง; ปิดพร้อมเหตุผลสำหรับแอดมิน/คนเก็บเงิน
+    var sc = standingChoice(m, ctx, st, e);
+    if (sc.show) {
+      h += '<fieldset class="me-sec"><legend>ผู้จัดประจำ</legend><label class="me-opt me-check' + (sc.why ? ' off' : '') + (sc.on ? ' on' : '') + '">' +
+        '<input type="checkbox" data-model="medit.standing" data-fk="me-so"' + (sc.on ? ' checked' : '') + (sc.why || busy ? ' disabled' : '') + (sc.why ? ' aria-describedby="me-why-so"' : '') + '>' +
+        '<span class="me-txt"><b>ผู้จัดประจำ (ทุกรอบตั้งแต่วันนี้)' + (sc.now ? ' <small class="muted">(ตอนนี้)</small>' : '') + '</b>' +
+        '<small class="muted">จัดคู่/เรียกลงสนามได้ทุกรอบ รวมรอบที่สร้างทีหลัง' + (sc.now && m.standingOrganizer.fromDate ? ' • ตั้งแต่ ' + esc(dayShort.format(keyToDate(m.standingOrganizer.fromDate))) : '') + '</small>' +
+        (sc.auto ? '<small class="me-why" id="me-why-so" role="status">จะถอนผู้จัดประจำด้วย (' + esc(sc.why) + ')</small>' : sc.why ? '<small class="me-why" id="me-why-so">ทำไม่ได้: ' + esc(sc.why) + '</small>' : '') +
+        (sc.now && m.standingOrganizer.effective === false ? '<small class="me-why">ชนกับบทบาทอื่น ยังไม่มีผล — ถอนบทบาทอื่นหรือถอนผู้จัดประจำ</small>' : '') + '</span></label></fieldset>';
+    }
     // ประเภท
     var t = e.type || (isGuest(m) ? 'guest' : 'member');
     h += '<fieldset class="me-sec"><legend>ประเภท</legend><div class="me-opts two">' + [['member', 'สมาชิกก๊วน'], ['guest', 'แขก (คนนอก)']].map(function (x) {
@@ -3211,20 +3368,22 @@
   // ---------- ข้อมูล ----------
   var EV_NA = { ok: false, code: 'NOT_AVAILABLE', message: 'หน้านี้ยังไม่เชื่อมเซิร์ฟเวอร์' };
   var EV_NET = { ok: false, code: 'NETWORK', message: 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้' };
-  function evDelay(fn) { return new Promise(function (res) { setTimeout(function () { res(fn()); }, 120); }); }
+  // แชท 24: ?evslow=1 (ต้นแบบ/ตัวจับภาพเท่านั้น) = ค้างสถานะกำลังโหลดของ Home/ประลองยุทธไว้ เพื่อจับภาพโครงหน้าระหว่างรอ
+  var EV_SLOW = !LIVE && params.evslow === '1';
+  function evDelay(fn) { return new Promise(function (res) { setTimeout(function () { res(fn()); }, EV_SLOW ? 600000 : 120); }); }
   function evOffline() { return !LIVE && api.devtools && api.devtools.getSimulation && api.devtools.getSimulation().offline; }
   /** ข้อมูลสาธารณะจาก sessionInfo (ตัวเอง + รายชื่อชื่อเล่น/มือ) ให้ adapter ประกอบหน้า — ไม่เก็บลงเครื่อง */
   function evCtx() { var v = ui.view || {}; return { me: v.me || null, members: v.members || [], now: Date.now() }; }
   /** เซิร์ฟเวอร์รุ่นเก่า (ยังไม่มีมุมมอง R4) → หน้าบอกว่ายังไม่เปิดใช้ ไม่ใช่ "เน็ตหลุด" */
   function evOld(r) { return r && !r.ok && (r.code === 'UNKNOWN_VIEW' || r.code === 'UNKNOWN_ACTION') ? EV_NA : r; }
   var evApi = {
-    home: function (a) {
+    home: function (a, more) {
       if (EVS) return evDelay(function () { return evOffline() ? EV_NET : { ok: true, data: EVS.homeView(a.memberId, ui.role) }; });
-      return typeof api.homePage === 'function' ? api.homePage(a, evCtx()).then(evOld) : Promise.resolve(EV_NA);
+      return typeof api.homePage === 'function' ? api.homePage(a, evCtx(), more ? { more: more } : null).then(evOld) : Promise.resolve(EV_NA);
     },
-    event: function (a, q) {
+    event: function (a, q, more) {
       if (EVS) return evDelay(function () { return evOffline() ? EV_NET : { ok: true, data: EVS.eventView(a.memberId, ui.role, q) }; });
-      return typeof api.eventPage === 'function' ? api.eventPage(a, q, evCtx()).then(evOld) : Promise.resolve(EV_NA);
+      return typeof api.eventPage === 'function' ? api.eventPage(a, q, evCtx(), more ? { more: more } : null).then(evOld) : Promise.resolve(EV_NA);
     },
     cmd: function (name, a, p) {
       if (EVS) return evDelay(function () { return evOffline() ? EV_NET : EVS.command(name, a.memberId, ui.role, p); });
@@ -3307,7 +3466,7 @@
     if (d.sent && d.sent.length) h += sentBox(d.sent);
     if (d.organizer) h += orgTodoCard(d.organizer);
     h += annListCard(d.announcements || []);
-    if (d.organizer && d.permissions.canManageAnnouncements) h += annManageCard(d.organizer.announcements || [], d.now);
+    if (d.organizer && d.permissions.canManageAnnouncements && !d.organizer.pending && !d.organizer.err) h += annManageCard(d.organizer.announcements || [], d.now);
     return '<div class="home-grid">' + h + '</div>';
   }
   function bannerCard(b, now) {
@@ -3362,10 +3521,18 @@
         btn('คัดลอกลิงก์คำเชิญ', 'ev-copy', { cls: 'sm', data: { r: s.inviteRef || '' } }) + evBtnGo('ดูสถานะ', { season: s.eventId, tab: 'register' }, 'sm ghost') + '</div></li>';
     }).join('') + '</ul></section>';
   }
+  /** แชท 24: ป้าย "เครื่องมือผู้จัดกำลังโหลด" (วาดทยอย) / โหลดไม่สำเร็จ + ลองอีกครั้ง */
+  function evMgrNote(err) {
+    return err ? '<p class="note mgr-load" role="alert">โหลดเครื่องมือผู้จัดไม่สำเร็จ ' + btn('ลองอีกครั้ง', 'reload', { cls: 'sm' }) + '</p>'
+      : '<p class="note mgr-load" role="status" aria-busy="true"><span class="mini-spin" aria-hidden="true"></span>กำลังโหลดเครื่องมือผู้จัด…</p>';
+  }
   function orgTodoCard(o) {
     function kpi(n, label, go2, warn) { return '<button type="button" class="todo' + (n && warn ? ' hot' : '') + '" data-act="ev-go" data-tab="' + go2 + '"><b>' + n + '</b><span>' + esc(label) + '</span></button>'; }
-    return '<section class="card org-todo" aria-labelledby="ot-t">' + cardHead('ot-t', 'shield', 'งานผู้จัด Event') +
-      '<div class="todo-row">' + (o.kpis || [[o.awaitingApproval, 'รออนุมัติ', 'register', true], [o.awaitingPartner, 'รอคู่หูยืนยัน', 'register'], [o.schedulePending || 0, 'รอยืนยันสาย', 'schedule', true]]).map(function (k) { return kpi(k[0], k[1], k[2], k[3]); }).join('') + '</div>' +
+    var head = '<section class="card org-todo" aria-labelledby="ot-t">' + cardHead('ot-t', 'shield', 'งานผู้จัด Event') +
+      '<div class="todo-row">' + (o.kpis || [[o.awaitingApproval, 'รออนุมัติ', 'register', true], [o.awaitingPartner, 'รอคู่หูยืนยัน', 'register'], [o.schedulePending || 0, 'รอยืนยันสาย', 'schedule', true]]).map(function (k) { return kpi(k[0], k[1], k[2], k[3]); }).join('') + '</div>';
+    // แชท 24 วาดทยอย: ร่าง/แบนเนอร์/ประกาศของผู้จัดยังมาไม่ถึง → ป้ายกำลังโหลด (ไม่แสดงตัวเลือกที่ยังไม่ครบ กันเลือกผิด)
+    if (o.pending || o.err) return head + evMgrNote(o.err) + '</section>';
+    return head +
       (o.drafts.length ? '<ul class="draft-list">' + o.drafts.map(function (x) {
         return '<li><span><b>Season ' + esc(x.seasonNo) + '</b> · ' + esc(x.name) + ' ' + badge('ร่าง', 'b-muted') + '</span>' + evBtnGo('แก้ร่าง', { season: x.eventId, form: x.eventId, step: '1' }, 'sm') + '</li>';
       }).join('') + '</ul>' : '') +
@@ -3437,6 +3604,7 @@
       if (pf && !pf[0]) return h + stateFrame('forbidden', ui.ev.panel === 'reopen' ? 'เปิดแก้ Season ที่ปิดแล้วได้เฉพาะแอดมิน' : 'ทำได้เฉพาะผู้จัด Event และแอดมิน');
       if (pf) return h + '<div class="ev-panel">' + pf[1](d) + '</div>';
     }
+    if (P.canManageEvent && (d.adminPending || d.adminErr)) h += evMgrNote(d.adminErr); // แชท 24 วาดทยอย
     if (P.canManageEvent && d.admin) h += evIssuesCard(d);
     h += '<div class="ev-tabs" role="tablist" aria-label="ส่วนของประลองยุทธ">' + EV_TABS.map(function (t) {
       var sel = ui.ev.tab === t[0];
@@ -3991,19 +4159,34 @@
     return '<ul class="examples small">' + lines.join('') + '</ul>';
   }
 
-  // ---------- เมนูล่าง 5 ช่อง + "เพิ่มเติม" (X10) ----------
-  // R4-B: "ระดับมือ / บทบาท" / "ยืนยันระดับมือ" ย้ายไปหน้าตั้งค่า (เฟืองมุมขวาบน) — ไม่มีทางเข้าซ้ำในเมนูเพิ่มเติม
-  var MORE_ROUTES = ['history', 'matching', 'expenses'];
+  // ---------- เมนูล่าง 5 ช่อง (X10) ----------
+  // R4-B: "ระดับมือ / บทบาท" / "ยืนยันระดับมือ" อยู่หน้าตั้งค่า (เฟืองมุมขวาบน)
+  // แชท 24 (ผู้ใช้สั่ง): Home | ประลองยุทธ | โปรแกรม | คะแนน | ค่าใช้จ่าย — ไม่มี "เพิ่มเติม" แล้ว
+  //   เกมส์ย้อนหลัง (#/history) และจัดคู่ของผู้จัด (#/matching) = หน้าย่อยของโปรแกรม (แท็บย่อยด้านบน) → ไฮไลต์ "โปรแกรม"
+  var NAV5 = ['home', 'event', 'program', 'table', 'expenses'];
+  var PROG_SUB = { program: 1, history: 1, matching: 1 };
+  function navParent(r) { return PROG_SUB[r] ? 'program' : r; }
   function navHtml5() {
     var ok = function (r) { return ROUTES[r] && ROUTES[r].roles.indexOf(ui.role) !== -1; };
-    var main = ['home', 'event', 'program', 'table'].filter(ok), more = MORE_ROUTES.filter(ok), inMore = more.indexOf(ui.route) !== -1;
-    function link(r, label) {
-      return '<a href="#/' + r + '"' + (ui.route === r ? ' aria-current="page"' : '') + '><span class="nav-ico">' + icon(ROUTES[r].icon, 'ico') + mrDot(r) + '</span><span>' + esc(label || ROUTES[r].label) + '</span></a>';
+    var cur = navParent(ui.route);
+    function link(r) {
+      return '<a href="#/' + r + '"' + (cur === r ? ' aria-current="page"' : '') + '><span class="nav-ico">' + icon(ROUTES[r].icon, 'ico') + mrDot(r) + '</span><span>' + esc(ROUTES[r].label) + '</span></a>';
     }
-    return '<nav class="nav nav5" aria-label="เมนูหลัก">' + main.map(function (r) { return link(r); }).join('') +
-      '<button type="button" class="nav-more' + (inMore ? ' cur' : '') + '" data-act="nav-more" aria-expanded="' + ui.moreOpen + '" aria-controls="more-sheet"><span class="nav-ico">' + icon(ICON.dots, 'ico') + (more.indexOf('matching') !== -1 ? mrDot('matching') : '') + '</span><span>เพิ่มเติม</span></button>' +
-      '<div id="more-sheet" class="more-sheet"' + (ui.moreOpen ? '' : ' hidden') + '><p class="more-h">เมนูเพิ่มเติม</p>' + more.map(function (r) { return link(r); }).join('') + '</div>' +
-      (ui.moreOpen ? '<div class="more-back" data-act="nav-more" aria-hidden="true"></div>' : '') + '</nav>';
+    return '<nav class="nav nav5" aria-label="เมนูหลัก">' + NAV5.filter(ok).map(link).join('') + '</nav>';
+  }
+  /** แชท 24: แท็บย่อยของโปรแกรม (โปรแกรม | เกมส์ย้อนหลัง | จัดคู่ของผู้จัดของรอบ + จุดแดงคำขอ) — ลิงก์ hash = ย้อนกลับได้, เปลี่ยนทันที (โครงกำลังโหลดถ้าต้องรอ) */
+  function progTabsHtml() {
+    if (!EVENT_UI || ui.role === 'newcomer' || !PROG_SUB[ui.route] || !ROUTES.history || !ROUTES.program) return '';
+    var items = [['program', 'โปรแกรม'], ['history', 'เกมส์ย้อนหลัง']];
+    if (ROUTES.matching && ROUTES.matching.roles.indexOf(ui.role) !== -1) items.push(['matching', 'จัดคู่']);
+    items = items.filter(function (t) { return ROUTES[t[0]].roles.indexOf(ui.role) !== -1; });
+    if (items.length < 2) return '';
+    return '<div class="ctabs ptabs" role="tablist" aria-label="หน้าย่อยของโปรแกรม">' + items.map(function (t) {
+      var on = ui.route === t[0];
+      return '<a href="#/' + t[0] + '"' + (on ? ' aria-current="page"' : '') + ' role="tab" class="ctab" data-ptab="' + t[0] + '" aria-selected="' + on + '">' +
+        '<span class="ctab-ico" aria-hidden="true">' + icon(ROUTES[t[0]].icon) + '</span><span class="ctab-l">' + esc(t[1]) + '</span>' +
+        (t[0] === 'matching' ? mrDot('matching').replace('nav-dot', 'nav-dot ptab-dot') : '') + '</a>';
+    }).join('') + '</div>';
   }
 
   function setPath(path, v) {
@@ -4892,10 +5075,6 @@
   function annDateMs(v, end) { return v ? Date.parse(v + (end ? 'T23:59:00+07:00' : 'T00:00:00+07:00')) : null; }
   function annDateStr(ms) { return ms ? new Date(ms + 7 * 3600000).toISOString().slice(0, 10) : ''; }
   Object.assign(H, {
-    'nav-more': function () {
-      ui.moreOpen = !ui.moreOpen; render();
-      var f = ui.moreOpen ? document.querySelector('#more-sheet a') : document.querySelector('[data-act="nav-more"].nav-more'); if (f) f.focus();
-    },
     'ev-nav': function (el) { go(el.getAttribute('data-r')); },
     'ev-go': function (el) {
       var o = {};
@@ -4906,6 +5085,11 @@
     'ev-tab': function (el) { evGo({ tab: el.getAttribute('data-v') }); },
     'ev-div': function (el) { evGo({ div: el.getAttribute('data-v') }); },
     'ev-mine': function () { ui.ev.mine = !ui.ev.mine; render(); },
+    // แชท 24: ส่วนขยายของการ์ดคิวของฉันแบบกระชับ (จำสถานะเปิดไว้ข้ามการวาดใหม่/อัปเดตเงียบ)
+    'myq-more': function () {
+      ui.prog.myqOpen = !ui.prog.myqOpen; render(); if (ui.prog.myqOpen) centerMyShuttle();
+      var tg = document.querySelector('[data-act="myq-more"]'); if (tg) tg.focus({ preventScroll: true });
+    },
     'ev-phase': function (el) { ui.ev.phase = el.getAttribute('data-v'); render(); },
     'ev-lstat': function (el) { ui.ev.lstat = el.getAttribute('data-v'); render(); },
     'ev-apply-div': function (el) {
@@ -5216,7 +5400,7 @@
     if (model.indexOf('mt.court.') === 0 || model.indexOf('mt.fill.') === 0) { setPath(model, v); render(); return; }
     if (model === 'mt.minLevel' || model === 'mt.format' || model === 'mt.pairType') { setPath(model, v); ui.mt.plan = null; ui.mt._elig = null; if (ui.mt.slots.every(Boolean)) runCheckManual(); else render(); return; }
     // R3-AH หน้าต่างแก้: วาดเฉพาะหน้าต่าง แล้วคืนโฟกัสที่ตัวเลือกเดิม
-    if (model.indexOf('medit.') === 0 && ui.medit) { setPath(model, v); ui.medit.err = ''; ui.medit.progress = null; renderModal(); var fe = document.querySelector('.medit [data-fk="' + (el.getAttribute('data-fk') || '') + '"]'); if (fe) fe.focus(); return; }
+    if (model.indexOf('medit.') === 0 && ui.medit) { setPath(model, el.type === 'checkbox' ? el.checked : v); ui.medit.err = ''; ui.medit.progress = null; renderModal(); var fe = document.querySelector('.medit [data-fk="' + (el.getAttribute('data-fk') || '') + '"]'); if (fe) fe.focus(); return; }
     setPath(model, v); render();
   });
   document.addEventListener('input', function (e) {
@@ -5267,14 +5451,13 @@
   });
   document.addEventListener('keydown', function (e) {
     // R3-L: แท็บย่อย — ลูกศรซ้าย/ขวา, Home/End เลื่อนแท็บ (รูปแบบ tablist มาตรฐาน)
-    var tb = e.target && e.target.closest && e.target.closest('.ctabs [role="tab"]');
+    var tb = e.target && e.target.closest && e.target.closest('.ctabs:not(.ptabs) [role="tab"]');
     if (tb && /^(ArrowLeft|ArrowRight|Home|End)$/.test(e.key)) {
       var ids = CTABS.map(function (t) { return t[0]; }), i = ids.indexOf(tb.getAttribute('data-v'));
       var j = e.key === 'Home' ? 0 : e.key === 'End' ? ids.length - 1 : (i + (e.key === 'ArrowRight' ? 1 : -1) + ids.length) % ids.length;
       e.preventDefault(); H.ctab({ getAttribute: function () { return ids[j]; } }); return;
     }
     if (e.key !== 'Escape') return;
-    if (ui.moreOpen) { ui.moreOpen = false; render(); var mb = document.querySelector('[data-act="nav-more"]'); if (mb) mb.focus(); return; }
     if (ui.confirm) { ui.confirm = null; renderModal(); return; }
     if (ui.medit) { closeMedit(); return; }
     if (ui.slipView) { closeSlipView(); return; }

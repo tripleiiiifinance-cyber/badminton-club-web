@@ -1743,3 +1743,67 @@ a.evtag:hover span, a.evtag:focus-visible span { text-decoration: underline; }
 .mr-note textarea { width: 100%; box-sizing: border-box; resize: vertical; }
 .mr-cnt { justify-self: end; align-self: flex-end; text-align: right; }
 @media (prefers-reduced-motion: reduce) { .mr-cand, .mr-slot { transition: none; } .mr-cand:active, .mr-slot:active { transform: none; } }
+
+/* แชท 24 (หน้าช้า): ป้าย "กำลังโหลดเครื่องมือผู้จัด…" (วาดทยอย) — วงหมุนเล็ก ปิดภาพเคลื่อนไหวเมื่อ reduced-motion */
+.mgr-load { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; overflow-wrap: anywhere; }
+.mini-spin { width: 14px; height: 14px; flex: 0 0 14px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; opacity: .7; animation: spin .8s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .mini-spin { animation: none; } }
+/* แชท 24: แท็บย่อยของโปรแกรม (โปรแกรม | เกมส์ย้อนหลัง | จัดคู่) — หน้าตาเดียวกับแท็บย่อยค่าใช้จ่าย แต่เป็นลิงก์ (ย้อนกลับได้) */
+.ptabs { grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); }
+a.ctab { text-decoration: none; }
+.ptabs .ptab-dot { top: 4px; right: calc(50% - 30px); }
+@media (min-width: 600px) { .ptabs .ptab-dot { position: static; } }
+/* แชท 24 (คำตัดสิน 151): กล่องสนามกระชับ 2 คอลัมน์ทุกขนาดจอ (สนาม 1|2, 3|4) — มุมมองที่ไม่ใช่ผู้จัดของรอบเท่านั้น (ผู้จัดใช้แบบเดิม)
+   ชื่อยาวตัดด้วย … • กล่องในแถวเดียวกันสูงเท่ากัน (grid stretch) • แผงชื่อเต็มกว้างเต็มแถว (dense: คู่สนามไม่เลื่อนแถว) */
+.courts[data-cm] { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; grid-auto-flow: row dense; align-items: stretch; }
+.courts[data-cm] .court.cm { margin: 0; padding: .45rem .5rem .5rem; border-left-width: 4px; display: flex; flex-direction: column; gap: .3rem; }
+.courts[data-cm] .court.cm header { flex-wrap: wrap; margin: 0; gap: .15rem .3rem; min-width: 0; align-items: center; }
+.courts[data-cm] .court.cm header h3 { font-size: .92rem; white-space: nowrap; min-width: 0; flex: 1 0 auto; }
+.courts[data-cm] .court.cm .gno { margin-left: 2px; font-size: .74em; }
+.courts[data-cm] .court.cm .badge { font-size: .7rem; padding: .02rem .4rem; gap: .2rem; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.courts[data-cm] .court.cm .badge::before { width: .4rem; height: .4rem; }
+.courts[data-cm] .court.cm > .evtag { margin: 0; font-size: .72rem; white-space: nowrap; overflow: hidden; min-height: 0; }
+.courts[data-cm] .court.cm > .evtag span { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.court-mini { background: var(--court); border-radius: 6px; padding: 4px; display: flex; flex-direction: column; gap: 2px; flex: 1 1 auto; justify-content: center; }
+.court-mini .cm-team { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px; }
+.court-mini .clabel { position: relative; transform: none; max-width: none; width: 100%; min-height: 32px; justify-content: center; padding: 0 .25rem; font-size: .76rem; }
+.court-mini .clabel .cl2 { display: none; }
+.court-mini .clabel::before { inset: -4px -1px; }
+.court-mini .cm-net { position: relative; height: 14px; display: flex; align-items: center; justify-content: center; }
+.court-mini .cm-net::before { content: ""; position: absolute; left: 4px; right: 4px; top: 50%; border-top: 2px dashed rgba(255, 255, 255, .85); }
+.court-mini .cm-net span { position: relative; background: var(--court); color: #fff; font-size: .62rem; font-weight: 800; padding: 0 .35rem; letter-spacing: .04em; }
+.court-mini.free { background: #4f6a92; min-height: 40px; flex: 1 1 auto; align-items: center; }
+.court-mini .court-free { position: static; font-size: .9rem; }
+.courts[data-cm] .court.cm .cm-repl { margin: 0; }
+.courts[data-cm] .court-full { grid-column: 1 / -1; margin: 0; }
+@media (min-width: 600px) { .court-mini .clabel { font-size: .86rem; min-height: 36px; } .courts[data-cm] .court.cm header h3 { font-size: 1.02rem; } .courts[data-cm] .court.cm .badge { font-size: .78rem; } }
+/* แชท 24 (ผู้ใช้สั่ง): การ์ดคิวของฉันแบบกระชับ (มุมมองที่ไม่ใช่ผู้จัด) — เห็นคิวแรกโดยไม่ต้องเลื่อนบนจอ 360×740 / 390×844 */
+.hero.myq.myq-cm { padding: .6rem .75rem; }
+.myq-cm .myq-top { display: flex; align-items: center; justify-content: space-between; gap: .5rem; min-width: 0; }
+.myq-cm .myq-h { font-size: 1rem; margin: 0; }
+.myq-cm .myq-main { display: flex; align-items: center; gap: .6rem; margin-top: .3rem; min-width: 0; }
+.myq-cm .myq-txt { flex: 1 1 auto; min-width: 0; }
+.myq-cm .myq-big { font-size: 1.12rem; font-weight: 800; line-height: 1.3; margin: 0; overflow-wrap: anywhere; }
+.myq-cm .myq-big.sub { font-size: .95rem; font-weight: 700; }
+.myq-cm .myq-ahead { margin: .1rem 0 0; font-size: .9rem; }
+.myq-cm .myq-act { flex: 0 0 auto; }
+.myq-cm .myq-act .btn.big { width: auto; min-height: 44px; min-width: 104px; font-size: 1rem; padding: .4rem 1rem; }
+.myq-cm .myq-more { margin-top: .35rem; }
+.myq-cm .myq-more > summary { min-height: 40px; display: flex; align-items: center; font-size: .88rem; cursor: pointer; }
+.myq-cm .myq-more .sbq { margin-top: .2rem; }
+.myq-cm .myq-more p { margin: .3rem 0 0; }
+.myq-cm > .small, .myq-cm > p.small { margin: .3rem 0 0; }.myq-cm .myq-tg { margin-left: auto; min-height: 44px; padding: 0 .7rem; border: 1px solid currentColor; border-radius: 999px; background: transparent; color: inherit; font: inherit; font-size: .85rem; cursor: pointer; flex: none; }
+.myq-cm .myq-top .badge { flex: 0 1 auto; min-width: 0; }
+/* แชท 24: หน้าโปรแกรมแบบกระชับ (ไม่ใช่ผู้จัด) — หัวหน้ามองไม่เห็น (แท็บย่อยบอกชื่อหน้า), แท็บย่อย/หัวส่วนสนาม/ป้ายชื่อในสนามเตี้ยลง */
+.prog-cm .pagehead.ph-cm { position: relative; margin: 0; height: 0; min-height: 0; }
+.prog-cm .pagehead.ph-cm .ph-ico { display: none; }
+.prog-cm .pagehead.ph-cm .ph-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.prog-cm .pagehead.ph-cm .refreshing { position: absolute; right: 0; top: 0; z-index: 2; }
+.prog-cm .ptabs { margin: 0 0 .5rem; }
+.prog-cm .ptabs .ctab { min-height: 44px; flex-direction: row; gap: 6px; }
+.prog-cm .card-head.sec-head { margin: .6rem 0 .35rem; }
+.prog-cm .courts[data-cm] .court-mini .clabel { min-height: 32px; }
+.prog-cm .courts[data-cm] .court.cm { gap: .2rem; }.prog-cm section[aria-labelledby="ct-t"] > .card-head.sec-head { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; margin: 0; }
+.prog-cm section[aria-labelledby="ct-t"] { position: relative; margin-top: .6rem; }.myq-cm .myq-act .restbox { margin-top: 0; }
+.myq-cm .myq-st { margin: .3rem 0 0; font-weight: 600; }
+.myq-cm .myq-more > summary, .myq-cm .myq-tg { min-height: 44px; }
