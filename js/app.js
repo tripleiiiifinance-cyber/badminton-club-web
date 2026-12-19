@@ -245,7 +245,7 @@
     // R4: ประลองยุทธ (ค่าหน้าจอในหน่วยความจำเท่านั้น — ร่าง Event เก็บที่เซิร์ฟเวอร์ ไม่ใช้ localStorage)
     ev: { season: '', tab: 'register', div: '', form: '', step: 1, inv: '', mine: false, phase: '', lstat: 'all', swapPick: null, undo: {}, apply: null, reason: {}, imgFail: {}, panel: '' },
     // R4 แชท 22: หน้าตรวจทาน/ยืนยันของผู้จัด (ติ๊กยืนยัน, ลำดับที่ผู้จัดเรียงเอง, ทีมที่เปิดแผงถอนตัว, ข้อความเตือนในช่อง)
-    evx: { closeAck: false, cancelAck: false, reopenAck: false, wd: '', ms: {}, err: {}, celebrate: '' },
+    evx: { closeAck: false, cancelAck: false, reopenAck: false, wd: '', ms: {}, err: {}, celebrate: '', celebrateAt: 0, seen: {} },
     evf: null, annf: null, moreOpen: false,
     // R4-B: ฟอร์มแก้ชื่อ/เบอร์ของตนเอง (หน่วยความจำเท่านั้น) / หน้าระดับมือของแอดมิน: '' = รายชื่อ+บทบาท, 'levels' = รายการรอยืนยัน
     // lvEdit = แถวที่เปิดเลือกระดับอื่น { id, pick } • lvGone = แถวที่ยืนยันสำเร็จแล้ว (เล่นแอนิเมชันออกก่อนรายการใหม่มาถึง)
@@ -341,6 +341,12 @@
   }
   /** R3-Z: เทียบชื่อเล่นแบบเดียวกับเซิร์ฟเวอร์ — ตัดหัวท้าย รวมช่องว่างซ้อน ไม่สนตัวพิมพ์ (NFC) */
   function normNick(s) { s = String(s || ''); if (s.normalize) s = s.normalize('NFC'); return s.trim().replace(/\s+/g, ' ').toLowerCase(); }
+  /** เบอร์มือถือ: ตัดช่องว่าง/ขีด/จุด/วงเล็บ แล้วแปลง +66 / 66 (ตามด้วย 9 หลัก หรือ 0 + 9 หลัก) → 0xxxxxxxxx (เซิร์ฟเวอร์ตรวจ /^0[689]\d{8}$/ ซ้ำ) */
+  function normPhone(s) {
+    var d = String(s == null ? '' : s).replace(/[\s\-.()]/g, '');
+    var m = /^\+?66(0?)(\d{9})$/.exec(d);
+    return m ? '0' + m[2] : d;
+  }
   function plainName(id) { var m = memberMap()[id], t = m && m.dupName ? dupInfo(id) : null; return m ? m.nickname + (t ? ' (' + t.text + ')' : '') : id; }
   function nm(id) {
     if (!id) return '<span class="vacant">ว่าง • รอหาคนแทน</span>';
@@ -477,7 +483,7 @@
         if (ui.role !== role) { ui.role = role; ui.page = {}; }
         return { ok: true, data: { session: { sessionId: d.sessionId || ss.sessionId, label: ss.label != null ? ss.label : d.label, billsFrozenAt: ss.billsFrozenAt || d.billsFrozenAt || null,
           version: ss.version != null ? ss.version : null, cashier: ss.cashier || null, date: ss.date || null, status: ss.status || null }, lastClosed: d.lastClosedSession || null, members: d.members, actor: d.actor, me: d.me,
-          menus: d.menus, permissions: api.hints(d.actor), now: d.now || Date.now() } };
+          menus: d.menus, mrc: mrcOf(d), permissions: api.hints(d.actor), now: d.now || Date.now() } };
       });
     }
     if (ui.role === 'newcomer') {
@@ -490,9 +496,11 @@
       var ss = d.session || {};
       return { ok: true, data: { session: { sessionId: d.sessionId || ss.sessionId, label: ss.label != null ? ss.label : d.label, billsFrozenAt: ss.billsFrozenAt || d.billsFrozenAt || null,
         version: ss.version != null ? ss.version : null, cashier: ss.cashier || null, date: ss.date || null, status: ss.status || null }, lastClosed: d.lastClosedSession || null, members: d.members, actor: d.actor, me: d.me,
-        menus: d.menus, permissions: api.hints(d.actor), now: d.now } };
+        menus: d.menus, mrc: mrcOf(d), permissions: api.hints(d.actor), now: d.now } };
     });
   }
+  /** แชท 23 (147-3): จำนวนคำขอจัดคู่รออนุมัติจาก sessionInfo — ไม่มีคีย์ (ไม่ใช่ผู้จัดของรอบ/เซิร์ฟเวอร์รุ่นเก่า) = null */
+  function mrcOf(d) { return d && Object.prototype.hasOwnProperty.call(d, 'matchRequestCount') ? (+d.matchRequestCount || 0) : null; }
   function load(opt2) {
     opt2 = opt2 || {};
     // R3-AA: LIFF เริ่มไม่สำเร็จแล้ว → ไม่เรียกเซิร์ฟเวอร์ (ไม่มี token) คงข้อความ + ปุ่ม "ลองใหม่" ไว้
@@ -528,7 +536,8 @@
       // R3-AB: เริ่มพร้อม liff.init แล้ว LIFF ล้มเหลวระหว่างรอ → ข้อความเชื่อม LINE ไม่สำเร็จ (ไม่ทับด้วยข้อมูล)
       // คำตัดสิน 76: liff.init หมดเวลา/ล้มเหลวก่อนคำตอบ boot (token ในแท็บ) มาถึง แล้ว boot นี้ (รุ่นล่าสุด — seq/stale ตรวจแล้วด้านบน) สำเร็จ
       //   → แสดงข้อมูลแบบดูได้อย่างเดียวเหมือน QA-66 (แถบ + ลองใหม่ ปุ่มคำสั่งปิด ไม่ยิงซ้ำ); ไม่สำเร็จ/ยังไม่สมัคร = กล่อง "เชื่อม LINE ไม่สำเร็จ" ตามเดิม
-      if (bootError && !readOnly() && res.ok && ui.role !== 'newcomer' && ui.pageError === bootError) { liffReadOnly = true; ui.confirm = null; ui.banner = null; }
+      var lateRO = false;
+      if (bootError && !readOnly() && res.ok && ui.role !== 'newcomer' && ui.pageError === bootError) { liffReadOnly = true; lateRO = true; ui.confirm = null; ui.banner = null; }
       else if (bootError) { if (!readOnly()) ui.pageError = bootError; render(); return; } // QA-66: ดูได้อย่างเดียว = คงข้อมูลบนจอ
       if (!res.ok) {
         // คำตัดสิน (114): ชีตยังไม่อัปเดตตามรุ่นระบบ → ข้อความไทยของเซิร์ฟเวอร์ ไม่ใช่ "เน็ตหลุด"
@@ -550,11 +559,17 @@
           if (extra[k] && extra[k].ok) ui.page[k] = extra[k].data;
           else if (k === 'register' && extra[k] && (extra[k].code === 'NOT_REGISTERED' || extra[k].registered === false || (extra[k].data && extra[k].data.registered === false))) ui.page.register = { registered: false }; // ยังไม่สมัคร = แสดงฟอร์ม
           else if (k === 'roles') ui.page.rolesErr = extra[k] || { ok: false, code: 'BAD_RESPONSE' }; // เซิร์ฟเวอร์ยังไม่มีมุมมองบทบาท/อ่านไม่สำเร็จ = มอบได้อย่างเดียว ไม่ทำให้ทั้งหน้าผิดพลาด
+          // QA-67: boot มาทีหลัง (init หมดเวลา) แต่ผู้ใช้เปลี่ยนหน้าไประหว่างรอ → ข้อมูลหน้านั้นขอไม่ได้ (ไม่มี token)
+          //   ไม่ขึ้น "มีบางอย่างผิดพลาด"/ข้อความ LOGIN_REQUIRED ซ้อนแถบดูอย่างเดียว — ปล่อยว่างให้ pageHtml แสดง "ยังเปิดหน้านี้ไม่ได้"
+          else if (lateRO) { /* ไม่ตั้ง pageError */ }
           else if (k !== 'prefs') ui.pageError = extra[k];
         });
         decorateEventGames();
+        evMaybeCelebrate(); // แชท 23
         // (147 ข้อ 3) จำนวนคำขอรออนุมัติ — จาก matchingView ที่หน้า Program/จัดคู่โหลดอยู่แล้ว
         var mrc = ui.page.matching ? ui.page.matching.matchRequestCount : ui.page.program ? ui.page.program.matchRequestCount : undefined;
+        // แชท 23: แหล่งหลัก = sessionInfo.matchRequestCount (มากับทุกหน้า/อัปเดตเงียบ 20 วิ — มีคีย์เฉพาะผู้จัดของรอบ); matchingView ที่เพิ่งโหลดใช้แทนได้
+        if (mrc == null && ui.view && ui.view.mrc != null) mrc = ui.view.mrc;
         if (mrc != null) ui.mrCount = mrc;
         if (ui.page.prefs && (!ui.prefsForm || ui.prefsForm.memberId !== ui.page.prefs.memberId || opt2.resetPrefs)) ui.prefsForm = prefsToForm(ui.page.prefs);
         // คำสั่งที่ล้มเหลวตอนเน็ตหลุดยังคงข้อความ + ปุ่มลองอีกครั้งไว้ (ไม่ส่งซ้ำเอง)
@@ -3034,7 +3049,7 @@
     } else f.base = base; // แก้อยู่ = คงค่าที่พิมพ์ แต่ใช้รุ่นล่าสุดตอนส่ง
     return ui.prof;
   }
-  function profDirty(f) { return !!f && (f.nickname.trim() !== f.base.nickname || f.phone.replace(/[-\s]/g, '') !== f.base.phone); }
+  function profDirty(f) { return !!f && (f.nickname.trim() !== f.base.nickname || normPhone(f.phone) !== f.base.phone); }
   function pageSettings() {
     var d = ui.page.profile;
     if (!d || !d.memberId) return stateFrame('empty', 'ยังโหลดข้อมูลของคุณไม่ได้ ลองเปิดหน้านี้ใหม่');
@@ -3057,7 +3072,7 @@
         (f.dup ? '<div class="dup-warn" id="prof-dup" role="alert"><p>' + esc(f.dup.message) + '</p><div class="btn-row">' +
           btn('ใช้ชื่อนี้ต่อ', 'prof-dup-ok', { cls: 'sm', key: 'prof', aria: 'ใช้ชื่อเล่น ' + f.nickname.trim() + ' ต่อ แม้ซ้ำกับสมาชิกคนอื่น' }) +
           '<span class="small muted">หรือแก้ชื่อในช่องด้านบนแล้วกด "บันทึก"</span></div></div>' : '') +
-        '<label class="field"><span>เบอร์มือถือ</span><input type="tel" inputmode="numeric" maxlength="12" autocomplete="tel" placeholder="06 / 08 / 09 ตามด้วย 8 หลัก" data-model="prof.phone" data-fk="prof-phone" value="' + esc(f.phone) + '"' + (busy ? ' disabled' : '') + '>' +
+        '<label class="field"><span>เบอร์มือถือ</span><input type="tel" inputmode="tel" maxlength="16" autocomplete="tel" placeholder="06 / 08 / 09 ตามด้วย 8 หลัก" data-model="prof.phone" data-fk="prof-phone" value="' + esc(f.phone) + '"' + (busy ? ' disabled' : '') + '>' +
           '<small class="muted">10 หลัก ขึ้นต้นด้วย 06, 08 หรือ 09</small>' + err('phone') + '</label>' +
         '<div class="btn-row set-acts">' + (dirty ? btn('ยกเลิกที่แก้', 'prof-reset', { cls: 'ghost', disabled: busy }) : '') +
           btn(icon(ICON.save) + '<span>บันทึก</span>', 'prof-save', { html: true, cls: 'primary', key: 'prof', disabled: !dirty, title: dirty ? '' : 'ยังไม่ได้แก้อะไร' }) + '</div></section>';
@@ -3081,7 +3096,7 @@
   /** บันทึกชื่อ/เบอร์ (ส่งเฉพาะช่องที่เปลี่ยน) — ชื่อซ้ำ = กล่องเตือน + "ใช้ชื่อนี้ต่อ" (confirmDuplicateName เฉพาะชื่อที่ถูกเตือน) */
   function saveProfile(confirmDup) {
     var f = ui.prof, d = ui.page.profile; if (!f || !d) return;
-    var e = {}, nick = f.nickname.trim(), ph = f.phone.replace(/[-\s]/g, '');
+    var e = {}, nick = f.nickname.trim(), ph = normPhone(f.phone);
     var nickCh = nick !== f.base.nickname, phCh = ph !== f.base.phone;
     if (nickCh && !nick) e.nickname = 'กรอกชื่อเล่น';
     else if (nickCh && nick.length > 30) e.nickname = 'ชื่อเล่นไม่เกิน 30 ตัวอักษร';
@@ -3169,7 +3184,7 @@
       '<fieldset class="field"><legend>เพศ (ใช้จัดหญิงคู่ / ชายคู่ / คู่ผสม)</legend><div class="row">' + [['M', 'ชาย'], ['F', 'หญิง'], ['', 'ไม่ระบุ']].map(function (x) {
         return '<label class="radio"><input type="radio" name="reg-g" data-model="reg.mixedType" value="' + x[0] + '"' + (f.mixedType === x[0] ? ' checked' : '') + '> ' + x[1] + '</label>';
       }).join('') + '</div>' + err('mixedType') + '</fieldset>' +
-      '<label class="field"><span>เบอร์มือถือ (เบอร์ไทย) *</span><input type="tel" inputmode="numeric" maxlength="12" autocomplete="tel" placeholder="06 / 08 / 09 ตามด้วย 8 หลัก" data-model="reg.phone" value="' + esc(f.phone) + '">' +
+      '<label class="field"><span>เบอร์มือถือ (เบอร์ไทย) *</span><input type="tel" inputmode="tel" maxlength="16" autocomplete="tel" placeholder="06 / 08 / 09 ตามด้วย 8 หลัก" data-model="reg.phone" value="' + esc(f.phone) + '">' +
         '<small class="muted">10 หลัก ขึ้นต้นด้วย 06, 08 หรือ 09</small>' + err('phone') + '</label>' +
       '<p class="small muted">* จำเป็นต้องกรอก</p>' +
       '<div class="btn-row">' + btn('สมัครสมาชิก', 'register', { cls: 'primary', key: 'register' }) + '</div></section>';
@@ -3689,11 +3704,30 @@
     }).join('');
   }
   // แท็บ 5: Reward
+  var CONFETTI_MS = 3500;
+  /**
+   * แชท 23 (ผู้ใช้ตัดสิน: ครั้งแรกเท่านั้นต่อ Season): เปิดแท็บ Reward + เซิร์ฟเวอร์บอก rewards.celebrate === true → confetti 1 ครั้ง แล้วเรียก markRewardSeen
+   * กันเรียกซ้ำระหว่างหน้ายังเปิดด้วย ui.evx.seen (หน่วยความจำเท่านั้น ไม่เก็บลงเครื่อง) • ออกจากแท็บ Reward = เลิกแสดงการ์ดฉลอง
+   */
+  function evMaybeCelebrate() {
+    var d = ui.page.event, e = d && d.event, onReward = ui.route === 'event' && ui.ev.tab === 'reward';
+    if (ui.evx.celebrate && (!onReward || !e || e.eventId !== ui.evx.celebrate)) ui.evx.celebrate = '';
+    if (!onReward || !e || d.celebrate !== true || ui.evx.seen[e.eventId] || readOnly()) return;
+    ui.evx.seen[e.eventId] = 1;
+    ui.evx.celebrate = e.eventId; ui.evx.celebrateAt = Date.now();
+    evMarkSeen(e.seasonNo);
+  }
+  /** markRewardSeen ของตนเอง — ล้มเหลว/เน็ตหลุดไม่แจ้งผู้ใช้ (เปิดครั้งหน้าจะเห็นอีกครั้ง) */
+  function evMarkSeen(seasonNo) {
+    if (readOnly() || !(seasonNo >= 1)) return;
+    try { Promise.resolve(evApi.cmd('markRewardSeen', actor(), { seasonNo: +seasonNo, commandId: newRid() })).then(null, function () { /* เงียบ */ }); } catch (x) { /* เงียบ */ }
+  }
   function evTabReward(d) {
     var e = d.event, P = d.permissions || {};
     var MEDAL = { 1: 'แชมป์', 2: 'รองแชมป์', 3: 'อันดับ 3' };
     // แชท 22: ฉลองครั้งเดียวหลังผู้จัดกดยืนยันรางวัลในเครื่องนี้ (ไม่เก็บลงเครื่อง)
-    var party = ui.evx.celebrate === e.eventId ? '<section class="card reward cheer-card" role="status"><div class="confetti" aria-hidden="true">' + new Array(14).join('<i></i>') + '</div><p class="pd-cheer">' + icon(TROPHY, 'ico') + 'ประกาศรางวัลแล้ว! ยินดีด้วยกับทุกทีม</p></section>' : '';
+    // แชท 23: สมาชิกเห็นครั้งแรกเท่านั้น (eventView.rewards.celebrate → evMaybeCelebrate) • กระดาษโปรยเฉพาะช่วงแรก ไม่เล่นซ้ำทุกครั้งที่จออัปเดต
+    var party = ui.evx.celebrate === e.eventId ? '<section class="card reward cheer-card" role="status">' + (Date.now() - ui.evx.celebrateAt < CONFETTI_MS ? '<div class="confetti" aria-hidden="true">' + new Array(14).join('<i></i>') + '</div>' : '') + '<p class="pd-cheer">' + icon(TROPHY, 'ico') + 'ประกาศรางวัลแล้ว! ยินดีด้วยกับทุกทีม</p></section>' : '';
     return party + evDivs(d).map(function (dv) {
       var rs = (d.rewards || []).filter(function (r) { return r.divisionId === dv.divisionId && r.status === 'published'; }).sort(function (a, b) { return a.rank - b.rank; });
       var sec = '<section class="card reward" aria-labelledby="rw-' + esc(dv.divisionId) + '">' + cardHead('rw-' + esc(dv.divisionId), TROPHY, 'รุ่น ' + esc(dv.name), dv.rewardText ? '<span class="small muted">' + esc(dv.rewardText) + '</span>' : '');
@@ -3966,10 +4000,9 @@
     function link(r, label) {
       return '<a href="#/' + r + '"' + (ui.route === r ? ' aria-current="page"' : '') + '><span class="nav-ico">' + icon(ROUTES[r].icon, 'ico') + mrDot(r) + '</span><span>' + esc(label || ROUTES[r].label) + '</span></a>';
     }
-    var lab = { members: isAdmin() ? 'ระดับมือ / บทบาท' : 'ยืนยันระดับมือ' };
     return '<nav class="nav nav5" aria-label="เมนูหลัก">' + main.map(function (r) { return link(r); }).join('') +
       '<button type="button" class="nav-more' + (inMore ? ' cur' : '') + '" data-act="nav-more" aria-expanded="' + ui.moreOpen + '" aria-controls="more-sheet"><span class="nav-ico">' + icon(ICON.dots, 'ico') + (more.indexOf('matching') !== -1 ? mrDot('matching') : '') + '</span><span>เพิ่มเติม</span></button>' +
-      '<div id="more-sheet" class="more-sheet"' + (ui.moreOpen ? '' : ' hidden') + '><p class="more-h">เมนูเพิ่มเติม</p>' + more.map(function (r) { return link(r, lab[r]); }).join('') + '</div>' +
+      '<div id="more-sheet" class="more-sheet"' + (ui.moreOpen ? '' : ' hidden') + '><p class="more-h">เมนูเพิ่มเติม</p>' + more.map(function (r) { return link(r); }).join('') + '</div>' +
       (ui.moreOpen ? '<div class="more-back" data-act="nav-more" aria-hidden="true"></div>' : '') + '</nav>';
   }
 
@@ -4814,7 +4847,7 @@
       if (!f.nickname.trim()) e.nickname = 'กรอกชื่อเล่น';
       if (!f.declaredLevel) e.declaredLevel = 'เลือกระดับมือ';
       // R3-G: เบอร์บังคับ และเฉพาะเบอร์มือถือไทย 10 หลัก ขึ้นต้น 06/08/09 (เซิร์ฟเวอร์ตรวจซ้ำ)
-      var ph = f.phone.replace(/[-\s]/g, '');
+      var ph = normPhone(f.phone);
       if (!ph) e.phone = 'กรุณากรอกเบอร์มือถือ';
       else if (!/^0[689]\d{8}$/.test(ph)) e.phone = 'เบอร์มือถือต้องเป็นเบอร์ไทย 10 หลัก ขึ้นต้นด้วย 06, 08 หรือ 09';
       f.errors = e;
@@ -4823,7 +4856,7 @@
       var confirm = confirmDup === true && !!f.dup && normNick(f.nickname) === f.dup.name;
       var sentName = normNick(f.nickname);
       act('register', function (a, rid) {
-        var payload = { nickname: f.nickname.trim(), declaredLevel: f.declaredLevel, mixedType: f.mixedType || null, phone: f.phone.replace(/[-\s]/g, ''), commandId: rid };
+        var payload = { nickname: f.nickname.trim(), declaredLevel: f.declaredLevel, mixedType: f.mixedType || null, phone: normPhone(f.phone), commandId: rid };
         if (f.memberType === 'guest') payload.memberType = 'guest'; // R3-AD
         if (confirm) payload.confirmDuplicateName = true;
         return api.registerMember(a, payload);
@@ -4954,7 +4987,10 @@
       var pv = (d.admin && d.admin.rewardPreview) || [], nd = {}; pv.forEach(function (r) { nd[r.divisionId] = 1; });
       ask('ยืนยันรางวัลและปิด Season ' + e.seasonNo, 'ประกาศรางวัล ' + Object.keys(nd).length + ' รุ่น (' + pv.length + ' ทีม) ให้สมาชิกเห็นทันที • ผลทุกแมตช์ถูกล็อก • เปิดแก้ได้เฉพาะแอดมินพร้อมเหตุผล', 'ยืนยันและปิด Season', function () {
         evCmd('evclose', 'publishRewardsAndClose', { eventId: e.eventId, expectedVersion: e.version }, 'ประกาศรางวัลและปิด Season ' + e.seasonNo + ' แล้ว', function () {
-          ui.evx.celebrate = e.eventId; ui.evx.closeAck = false; evReplace({ season: e.eventId, tab: 'reward' });
+          ui.evx.celebrate = e.eventId; ui.evx.celebrateAt = Date.now(); ui.evx.closeAck = false;
+          // แชท 23: ผู้จัดเห็นแล้วตอนปิด Season → บันทึกว่าเห็นแล้ว (เปิดแท็บ Reward ครั้งหน้าไม่เห็นซ้ำ)
+          ui.evx.seen[e.eventId] = 1; evMarkSeen(e.seasonNo);
+          evReplace({ season: e.eventId, tab: 'reward' });
         });
       }, 'gold-solid');
     },

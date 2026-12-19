@@ -292,7 +292,9 @@ var BadmintonApiAdapter = (function () {
     'swapBracketSlots', 'confirmSchedule', 'sendFixtureToProgram', 'returnFixture', 'resolveFixtureReview', 'setManualStanding', 'createDecider',
     'resolveEntryIssue', 'publishRewardsAndClose', 'reopenSeason', 'saveAnnouncement', 'hideAnnouncement', 'reorderAnnouncements', 'setHomeBanner',
     // R4-B (contracts.md "R4-B แก้ชื่อเล่น/เบอร์ของตนเอง"): updateMyProfile{nickname?, phone?, expectedVersion, expectedContactVersion?, confirmDuplicateName?}
-    'updateMyProfile'];
+    'updateMyProfile',
+    // แชท 23 (contracts markRewardSeen): บันทึกว่าเห็น confetti ประกาศรางวัลแล้ว (ของตนเอง) {seasonNo}
+    'markRewardSeen'];
 
   /**
    * R4-B: ข้อความไทยของการแก้ชื่อเล่น/เบอร์ของตนเอง (ไม่มีรหัสภายใน) — รหัสตาม contracts.md R4-B
@@ -934,6 +936,8 @@ var BadmintonApiAdapter = (function () {
           return run('resolveFixtureReview', { fixtureId: p.fixtureId, expectedVersion: p.expectedVersion != null ? p.expectedVersion : fr ? fr.version : null,
             decision: p.decision === 'keep' ? 'keep' : 'replay', reason: p.reason || '' }).then(evErr);
         }
+        // แชท 23: เห็น confetti แล้ว — ผลล้มเหลวหน้าจอไม่แจ้งผู้ใช้ (ครั้งหน้าจะเห็นอีกครั้ง)
+        case 'markRewardSeen': return run('markRewardSeen', { seasonNo: +p.seasonNo });
         default: return Promise.resolve({ ok: false, code: 'UNKNOWN_COMMAND', message: 'หน้าจอยังไม่รองรับคำสั่งนี้' });
       }
     };
@@ -1110,6 +1114,7 @@ var BadmintonApiAdapter = (function () {
         out.ko[dsel] = { known: (st.placements || []).map(function (x) { return { rank: x.rank, entryId: x.teamId, byWalkover: !!x.byWalkover }; }).sort(function (x, y) { return x.rank - y.rank; }),
           totalMatches: real.length, playedMatches: playedN, rounds: st.rounds || 0, finalPlayed: !!st.complete };
       }
+      out.celebrate = !!(v.rewards && v.rewards.celebrate === true); // แชท 23: ผู้ดูคนนี้ยังไม่เคยเห็น confetti ของ Season ที่ประกาศล่าสุด
       out.rewards = ((v.rewards && v.rewards.items) || []).map(function (r) { return { divisionId: r.divisionId, rank: r.rank, status: 'published', players: (r.players || []).map(P) }; });
       var mine = (v.myEntries || []).map(function (en) {
         var pl = (en.players || []).map(P);
