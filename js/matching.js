@@ -31,7 +31,7 @@ var BadmintonMatching = (function () {
     called: 'ถูกเรียกลงสนามแล้ว',
     reserved: 'ถูกเรียกลงสนามในชุดอื่นแล้ว',
     playing: 'กำลังเล่นอยู่',
-    resting: 'กำลังพัก',
+    resting: 'เลิกตีแล้ว',
     left: 'กลับบ้านแล้ว'
   };
   var STATUS_CODE = {
@@ -132,7 +132,7 @@ var BadmintonMatching = (function () {
       if (!statusOk) {
         var code = STATUS_CODE[p.status] || 'NOT_READY';
         var msg = p.status === 'resting'
-          ? nameOf(p) + ' กำลังพัก — ระบบจะไม่จัดลงสนาม'
+          ? nameOf(p) + ' เลิกตีแล้ว — ระบบจะไม่จัดลงสนาม'
           : nameOf(p) + ' ' + (STATUS_TEXT[p.status] || 'สถานะไม่พร้อม');
         errors.push({ memberId: id, code: code, message: msg });
         return;
@@ -223,7 +223,7 @@ var BadmintonMatching = (function () {
   }
   var POOL_STATUS = { ready: true, called: true, playing: true }; // วางแผนล่วงหน้าได้ (R2-3)
   // QA-14: ขอพักหลังจบเกม (restPending) → ไม่นำเข้าเกมล่วงหน้า/คนแทน/เรียกลงสนาม
-  var REST_PENDING_TEXT = 'ขอพักหลังจบเกมนี้';
+  var REST_PENDING_TEXT = 'ขอเลิกตีหลังจบเกมนี้';
   function poolable(p) { return !!p && POOL_STATUS[p.status] === true && !p.restPending; }
   function notPoolable(p) {
     if (p && POOL_STATUS[p.status] && p.restPending) return { code: 'REST_PENDING', message: who(p) + ' ' + REST_PENDING_TEXT };

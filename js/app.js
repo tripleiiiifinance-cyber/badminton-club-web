@@ -206,7 +206,8 @@
     ['drinks', 'เครื่องดื่ม', ICON.cup], ['shuttle', 'บันทึกลูกแบด', ''], ['bill', 'เช็คบิล', 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6M9 16h3']];
   var CTAB_IDS = {}; CTABS.forEach(function (t) { CTAB_IDS[t[0]] = t[2] || true; });
   var STATUS = {
-    ready: ['พร้อมเล่น', 'b-ready'], resting: ['กำลังพัก', 'b-rest'], playing: ['กำลังเล่น', 'b-play'],
+    // (161) resting แสดงเป็น "เลิกตีแล้ว" (ไม่มีคำว่า "พัก" ในหน้าจอแล้ว)
+    ready: ['พร้อมเล่น', 'b-ready'], resting: ['เลิกตีแล้ว', 'b-rest'], playing: ['กำลังเล่น', 'b-play'],
     called: ['เรียกลงสนามแล้ว', 'b-reserved'], registered: ['ลงชื่อแล้ว ยังไม่มา', 'b-muted'], left: ['กลับบ้านแล้ว', 'b-muted']
   };
   var COND_LABEL = window.BadmintonApiAdapter.COND_LABEL;
@@ -361,7 +362,7 @@
   function lv(code) { if (!code) return '<span class="lv">?</span>'; return '<span class="lv lv-' + esc(code.replace(/[+-]/g, '')) + '" title="ระดับมือ ' + esc(code) + '">' + esc(code) + '</span>'; }
   function badge(text, cls) { return '<span class="badge ' + cls + '">' + esc(text) + '</span>'; }
   function statusBadge(st, restPending) {
-    if (restPending) return badge('จะพักหลังจบเกมนี้', 'b-rest');
+    if (restPending) return badge('เลิกหลังเกมนี้', 'b-rest'); // (161)
     var s = STATUS[st] || [st, 'b-muted']; return badge(s[0], s[1]);
   }
   function can(a) { return !!(ui.view && ui.view.permissions && ui.view.permissions[a]); }
@@ -878,7 +879,7 @@
       '<div><span class="small">จำลองเซิร์ฟเวอร์</span><div class="toggles">' +
       ['offline:เน็ตหลุด', 'randomConflict:บันทึกชนกัน (สุ่ม)', 'slow:เน็ตช้า'].map(function (x) { var p = x.split(':'); return '<button type="button" class="chip" data-act="sim" data-k="' + p[0] + '" aria-pressed="' + sim[p[0]] + '">' + p[1] + '</button>'; }).join('') +
       '</div></div><div class="btn-row">' +
-      btn('อีกเครื่องกดพักให้ M013', 'other-device-rest', { cls: 'sm' }) + btn('อีกเครื่องย้ายคิว', 'other-device-move', { cls: 'sm' }) +
+      btn('อีกเครื่องกดเลิกตีให้ M013', 'other-device-rest', { cls: 'sm' }) + btn('อีกเครื่องย้ายคิว', 'other-device-move', { cls: 'sm' }) +
       btn('รีเซ็ตข้อมูลทดสอบ', 'reset', { cls: 'sm danger' }) + '</div>' +
       '<p class="engines">' + esc('คำสั่ง/สิทธิ์/ข้อมูล: โค้ดเซิร์ฟเวอร์จริง (src/server) ในหน่วยความจำเบราว์เซอร์ — ยังไม่เชื่อม Apps Script / Sheets / LINE จริง') +
       (standin.length ? '<br>ส่วนแทนชั่วคราว (รอเซิร์ฟเวอร์): ' + esc(standin.join(', ')) : '') + '</p></div></details></div>';
@@ -1028,7 +1029,7 @@
   }
 
   // ======================================================================
-  // 1) Program — สนาม 4 สนาม + คิว 1–10 + พัก/กลับมาเล่น
+  // 1) Program — สนาม 4 สนาม + คิว 1–10 + เลิกตี/กลับมาตี (161)
   // ======================================================================
   // สนามจริง 13.40 × 6.10 ม. (หน่วย cm ใน viewBox) ตาข่ายกลาง ทีม A ซ้าย ทีม B ขวา
   var CW = 1340, CH = 610;
@@ -1047,14 +1048,16 @@
   }
   // ตำแหน่งป้าย: กึ่งกลางกล่องเสิร์ฟ (ระหว่างเส้นเสิร์ฟยาวคู่กับเส้นเสิร์ฟสั้น และระหว่างเส้นข้างกับเส้นกลาง) — ไม่ทับเส้น
   var SPOT = [[274, 175], [274, 435], [CW - 274, 175], [CW - 274, 435]];
-  function courtLabel(id, i, players, gid, flow) {
-    var x = SPOT[i][0] / CW * 100, y = SPOT[i][1] / CH * 100;
+  // (160) สนามแบบย่อ: ป้ายเล็กลงและกว้างเกือบครึ่งฝั่ง → วางกึ่งกลางแต่ละส่วนสี่ของสนาม (x 25%/75%, y 25%/75%) ระยะห่างเท่ากันทั้ง 4 ป้าย ไม่ข้ามตาข่าย
+  var SPOT_CM = [[25, 25], [25, 75], [75, 25], [75, 75]];
+  function courtLabel(id, i, players, gid, cm) {
+    var x = cm ? SPOT_CM[i][0] : SPOT[i][0] / CW * 100, y = cm ? SPOT_CM[i][1] : SPOT[i][1] / CH * 100;
     var p = id ? players[id] || {} : null;
-    var style = flow ? '' : 'left:' + x.toFixed(2) + '%;top:' + y.toFixed(2) + '%'; // แชท 24: flow = กล่องสนามกระชับ (เรียงตามแถว ไม่วางตำแหน่งบนรูปสนาม)
-    if (!id) return '<span class="clabel vac"' + (style ? ' style="' + style + '"' : '') + '>ว่าง</span>';
+    var style = 'left:' + x.toFixed(2) + '%;top:' + y.toFixed(2) + '%';
+    if (!id) return '<span class="clabel vac" style="' + style + '">ว่าง</span>';
     var mine = LIVE ? !!id && id === myId() : ui.role === 'player' && id === ui.persona;
     var full = (p.nickname || id) + ' · ' + (p.level || '?');
-    return '<button type="button" class="clabel' + (mine ? ' me' : '') + '"' + (style ? ' style="' + style + '"' : '') + ' data-act="clabel" data-g="' + esc(gid) + '" data-id="' + esc(id) + '" aria-label="' + esc(full + ' (แตะเพื่อดูชื่อเต็ม)') + '">' +
+    return '<button type="button" class="clabel' + (mine ? ' me' : '') + '" style="' + style + '" data-act="clabel" data-g="' + esc(gid) + '" data-id="' + esc(id) + '" aria-label="' + esc(full + ' (แตะเพื่อดูชื่อเต็ม)') + '">' +
       '<span class="cn">' + esc(p.nickname || id) + '</span><span class="cl2"> · ' + esc(p.level || '?') + '</span></button>';
   }
   /** ทีมเป็นรายการคน {memberId,nickname,level} หรือ memberId (หน้าผู้จัด) → คน */
@@ -1092,8 +1095,8 @@
   /**
    * แชท 24 (คำตัดสิน 151 + ผู้ใช้สั่งเพิ่ม): กล่องสนามแบบกระชับ 2 คอลัมน์ (สนาม 1|2, 3|4) เฉพาะมุมมองที่ไม่ใช่ผู้จัดของรอบ
    *  (สมาชิก/แขก/คนเก็บเงิน/แอดมิน) — ผู้จัดของรอบใช้กล่องแบบเดิมทุกอย่าง (ต้องกดปุ่มเยอะ)
-   *  หัว: เลขสนาม + เกมที่ + สถานะ บรรทัดเดียว • ตัวสนามสีพื้นสนาม: ทีมบน / ตาข่าย VS / ทีมล่าง (ชื่อยาวตัดด้วย …, ระดับมือซ่อน)
-   *  แตะชื่อ = แผงชื่อเต็ม + ระดับ กว้างเต็มแถวใต้คู่สนาม (ไม่ดันความสูงกล่อง) • สนามว่าง = กล่องเตี้ย "ว่าง"
+   *  หัว: เลขสนาม + เกมที่ + สถานะ บรรทัดเดียว • (158) ตัวสนาม = รูปสนามแบดเดิม (courtSvg + ป้ายชื่อบนสนาม) ย่อขนาด
+   *  (ชื่อยาวตัดด้วย …, ระดับมือซ่อน) • แตะชื่อ = แผงชื่อเต็ม + ระดับ กว้างเต็มแถวใต้คู่สนาม • สนามว่าง = รูปสนามเตี้ย "สนามว่าง"
    */
   function compactCourts() { return ui.role !== 'organizer'; }
   function courtCardCompact(c) {
@@ -1102,12 +1105,11 @@
     c.teamA.concat(c.teamB).forEach(function (p) { if (p) players[p.memberId] = p; });
     // กล่องกระชับ: ป้ายสถานะสั้น (ไม่ตัดคำในคอลัมน์แคบ 360px) — ชื่อเต็มของสถานะอยู่ใน title
     var stShort = c.status === 'playing' ? 'เล่นอยู่' : c.status === 'called' ? 'เรียกแล้ว' : c.statusText;
-    // หัวกล่องบรรทัดเดียว: สนาม + สถานะสั้น • เลขเกมย้ายไปกลางตาข่าย (ประหยัดความสูง ให้เห็นคิวแรกโดยไม่ต้องเลื่อน)
-    var head = '<header><h3>สนาม ' + c.courtId + (busy && gameNo(c) ? '<span class="sr-only"> ' + gameNo(c) + '</span>' : '') + '</h3>' + (busy ? '<span title="' + esc(c.statusText) + '">' + badge(stShort, c.status === 'playing' ? 'b-play' : 'b-reserved') + '</span>' : '') + '</header>';
+    // หัวกล่องบรรทัดเดียว: สนาม + เลขเกม + สถานะสั้น
+    var head = '<header><h3>สนาม ' + c.courtId + (busy && gameNo(c) ? ' <small class="gno">' + esc(gameNo(c)) + '</small>' : '') + '</h3>' + (busy ? '<span class="cm-st" title="' + esc(c.statusText) + '">' + badge(stShort, c.status === 'playing' ? 'b-play' : 'b-reserved') + '</span>' : '') + '</header>';
     var ids = busy ? [c.teamA[0], c.teamA[1], c.teamB[0], c.teamB[1]].map(function (p) { return p ? p.memberId : null; }) : [];
-    var lab = function (i) { return courtLabel(ids[i], i, players, c.gameId, true); };
-    var body = busy ? '<div class="court-mini"><div class="cm-team">' + lab(0) + lab(1) + '</div><div class="cm-net" aria-hidden="true"><span>' + (gameNo(c) ? esc(gameNo(c)) : 'VS') + '</span></div>' +
-      '<div class="cm-team">' + lab(2) + lab(3) + '</div></div>' : '<div class="court-mini free"><span class="court-free">ว่าง</span></div>';
+    var labels = busy ? ids.map(function (id, i) { return courtLabel(id, i, players, c.gameId, true); }).join('') : '<span class="court-free">สนามว่าง</span>';
+    var body = '<div class="court-box cb-cm' + (busy ? '' : ' cb-free') + '">' + courtSvg() + labels + '</div>';
     var open = busy && ui.prog.open[c.gameId];
     return '<article class="card court cm' + (busy ? '' : ' free') + (open ? ' open' : '') + '" data-court="' + c.courtId + '">' + head + (busy ? evTagHtml(c) : '') + body +
       (c.needsReplacement ? '<p class="small cm-repl">' + badge('ต้องหาคนแทน', 'b-warn') + '</p>' : '') + '</article>' +
@@ -1144,18 +1146,19 @@
       '<div class="qmeta">' + evTagHtml(q) + (gameNo(q) ? badge(gameNo(q), 'b-muted') : '') + st + (q.label ? badge(q.label, 'b-muted') : '') + (q.needsReplacement ? badge('ต้องหาคนแทน', 'b-warn') : '') + (q.waitingForPlayers ? badge('รอผู้เล่นจากสนามอื่น', 'b-warn') : '') + '</div></div></li>';
   }
   function restControl(me, parts) {
-    // ปุ่มเดียว "พัก" / "กลับมาเล่น" (P2) — กดพักระหว่างเล่น = เล่นเกมนี้จนจบแล้วไม่ถูกจัดต่อ
+    // (161) ปุ่มเดียว "เลิกตี" / "กลับมาตี" แทน "พัก"/"กลับมาเล่น" และ "กลับบ้าน" — ใช้คำสั่ง setRest/clearRest เดิม (resting = เลิกตีแล้ว)
+    // กดเลิกตีขณะกำลังตี = ตีเกมนี้จบแล้วค่อยเลิก (restPending = "เลิกหลังเกมนี้") ยกเลิกได้ด้วยปุ่ม "ตีต่อ" (clearRest)
     if (!me || !me.status) return '';
     var key = 'rest:' + me.memberId;
-    var resting = me.status === 'resting' || me.restPending;
     if (me.status === 'registered') return '<p class="small muted">ลงชื่อแล้ว รอผู้จัดกด "มาแล้ว" เมื่อถึงสนาม</p>';
     if (me.status === 'left') return '<p class="small muted">กลับบ้านแล้ว</p>';
-    var b = resting ? btn('กลับมาเล่น', 'rest', { cls: 'back big', key: key, data: { id: me.memberId, v: '0' } })
-      : btn('พัก', 'rest', { cls: 'rest big', key: key, data: { id: me.memberId, v: '1' } });
-    var note = me.restPending ? 'เล่นเกมนี้ให้จบ แล้วจะไม่ถูกจัดลงเกมถัดไป'
-      : me.status === 'resting' ? 'กำลังพัก • กลับมาแล้วได้เวลารอเดิมคืน (ไม่นับช่วงพัก) แต่ไม่คืนชื่อในเกมล่วงหน้าเดิม'
-      : me.status === 'playing' ? 'กดพักตอนนี้ = เล่นเกมนี้ให้จบ แล้วไม่ถูกจัดต่อ'
-      : 'กดพักแล้วจะถูกถอนจากเกมล่วงหน้าที่ยังไม่เริ่มทั้งหมด';
+    var b = me.restPending ? btn('ตีต่อ', 'rest', { cls: 'back big', key: key, data: { id: me.memberId, v: '0' }, aria: 'ยกเลิกเลิกตี ตีต่อหลังเกมนี้' })
+      : me.status === 'resting' ? btn('กลับมาตี', 'rest', { cls: 'back big', key: key, data: { id: me.memberId, v: '0' } })
+      : btn('เลิกตี', 'rest', { cls: 'rest big', key: key, data: { id: me.memberId, v: '1' } });
+    var note = me.restPending ? 'ตีเกมนี้ให้จบ แล้วจะไม่ถูกจัดต่อ' // ป้ายสถานะบอก "เลิกหลังเกมนี้" อยู่แล้ว (QA 161: ไม่ซ้ำ)
+      : me.status === 'resting' ? 'เลิกตีแล้ว • กลับมาตีได้ กลับมาแล้วต่อท้ายคิว'
+      : me.status === 'playing' ? 'กดเลิกตีตอนนี้ = ตีเกมนี้ให้จบ แล้วไม่ถูกจัดต่อ'
+      : 'กดเลิกตีแล้วจะถูกถอนจากเกมล่วงหน้าที่ยังไม่เริ่มทั้งหมด • กลับมาตีได้ (ต่อท้ายคิว)';
     // ดูได้อย่างเดียว (QA-66/คำตัดสิน 76): ปุ่มถูกปิด → ไม่แสดงคำอธิบายผลของการกด (ข้อสังเกต QA รอบ 16) แถบด้านบนบอกเหตุผลแล้ว
     if (parts) return { b: b, note: readOnly() ? '' : note }; // แชท 24: การ์ดคิวของฉันแบบกระชับ (ปุ่มอยู่แถวหลัก คำอธิบายอยู่ในส่วนขยาย)
     if (readOnly()) return '<div class="restbox ro">' + b + '</div>';
@@ -1353,30 +1356,33 @@
   }
   /**
    * แชท 24 (ผู้ใช้สั่ง): การ์ดคิวของฉันแบบกระชับ (มุมมองที่ไม่ใช่ผู้จัด — คู่กับกล่องสนามกระชับ) ให้เห็นคิวแรกโดยไม่ต้องเลื่อน
-   *  แถวหลัก: หัว + สถานะ, ข้อความหลัก (สนามที่เรียก/กำลังเล่น/เกมของคุณ + อีก N เกม), ปุ่มพัก/กลับมาเล่น (≥44px) • รายละเอียด (ลูกแบด/คำอธิบายผลของการกดพัก) แตะเพื่อขยาย
+   *  แถวหลัก: หัว + สถานะ, ข้อความหลัก (สนามที่เรียก/กำลังเล่น/เกมของคุณ + อีก N เกม), ปุ่มเลิกตี/กลับมาตี (≥44px) • รายละเอียด (ลูกแบด/คำอธิบายผลของการกดเลิกตี) แตะเพื่อขยาย
    */
   function myQueueCompact(d, me, nums, called, joinable) {
     var q = d.queue || [], idx = -1;
     q.some(function (x, i) { if (x.isMine) { idx = i; return true; } return false; });
-    var main = called ? 'เรียกแล้ว สนาม ' + called.courtId + ' • ไปที่สนามได้เลย'
-      : d.myCourt && d.myCourt.status === 'playing' ? 'กำลังเล่น สนาม ' + d.myCourt.courtId + (d.myCourt.gameSeq != null ? ' • เกมส์ ' + d.myCourt.gameSeq : '')
+    // QA (161): ห่อ "สนาม N" / "เกมส์ N" / วลีหลัง • ไม่ให้ตัดกลางวลี (ตัดบรรทัดที่ " • " เท่านั้น) — ไม่มีตัวเลขค้างบรรทัดเดี่ยวที่ 360/390
+    function nw(t) { return '<span class="nw">' + esc(t) + '</span>'; }
+    var main = called ? 'เรียกแล้ว ' + nw('สนาม ' + called.courtId) + ' • ' + nw('ไปที่สนามได้เลย')
+      : d.myCourt && d.myCourt.status === 'playing' ? 'กำลังเล่น ' + nw('สนาม ' + d.myCourt.courtId) + (d.myCourt.gameSeq != null ? ' • ' + nw('เกมส์ ' + d.myCourt.gameSeq) : '')
       : null;
     var games = nums.length ? myGamesText(d.queue, nums) : me.status === 'playing' ? (main ? 'ยังไม่มีชื่อในเกมถัดไป' : 'กำลังเล่นอยู่') : 'ยังไม่มีชื่อในคิวล่วงหน้า';
     var ahead = idx === -1 ? '' : idx === 0 ? 'เกมถัดไปคือเกมของคุณ' : 'อีก ' + idx + ' เกมถึงคิวคุณ';
     var rc = can('rest.self') ? restControl(me, true) : '';
     var restBtn = rc && typeof rc === 'object' ? rc.b : '', restNote = rc && typeof rc === 'object' ? rc.note : '';
-    // คำตัดสิน 156: บรรทัดสถานะสั้นเห็นบนการ์ดเสมอ (ลงชื่อแล้ว/กลับบ้านแล้ว/ขอพักหลังเกมนี้/กำลังพัก) • คำอธิบายยาวใต้ปุ่มพัก (คำตัดสิน 76) อยู่ใน "รายละเอียด"
+    // คำตัดสิน 156: บรรทัดสถานะสั้นเห็นบนการ์ดเสมอ (ลงชื่อแล้ว/กลับบ้านแล้ว/เลิกหลังเกมนี้/เลิกตีแล้ว) • คำอธิบายยาวใต้ปุ่มเลิกตี (คำตัดสิน 76) อยู่ใน "รายละเอียด"
+    // (161) เลิกตีแล้ว = "กลับมาแล้วต่อท้ายคิว" ต้องเห็นบนการ์ดเสมอ (ไม่ซ่อนใน "รายละเอียด")
     var stLine = me.status === 'registered' ? (joinable ? 'ลงชื่อแล้ว • รอผู้จัดกด "มาแล้ว" ที่สนามจึงเข้าคิว' : 'ลงชื่อแล้ว รอผู้จัดกด "มาแล้ว" เมื่อถึงสนาม')
       : me.status === 'left' ? 'กลับบ้านแล้ว'
-      : me.restPending ? restNote // ดูได้อย่างเดียว (คำตัดสิน 76) = ไม่มีคำอธิบายผลของการกด — ป้ายสถานะบอก "ขอพัก" อยู่แล้ว
-      : me.status === 'resting' ? 'กำลังพัก • ไม่ถูกจัดลงเกมจนกว่าจะกด "กลับมาเล่น"' : '';
+      : me.restPending ? restNote // ดูได้อย่างเดียว (คำตัดสิน 76) = ไม่มีคำอธิบายผลของการกด — ป้ายสถานะบอก "เลิกหลังเกมนี้" อยู่แล้ว
+      : me.status === 'resting' ? 'เลิกตีแล้ว • ไม่ถูกจัดลงเกม • กลับมาแล้วต่อท้ายคิว' : '';
     var sq = nums.length ? shuttleQueue(d.queue) : '';
-    var more = sq + (restNote && !me.restPending ? '<p class="small">' + esc(restNote) + '</p>' : '');
+    var more = sq + (restNote && !me.restPending && me.status !== 'resting' ? '<p class="small">' + esc(restNote) + '</p>' : '');
     var cls = called ? ' confirmed' : me.status === 'resting' || me.restPending ? ' resting' : nums.length ? ' near' : '';
     return '<section class="hero myq myq-cm' + cls + '" aria-labelledby="myq-t">' +
       '<div class="myq-top"><h2 id="myq-t" class="myq-h">คิวของฉัน</h2>' + statusBadge(me.status, me.restPending) +
         (more ? '<button type="button" class="myq-tg" data-act="myq-more" aria-expanded="' + !!ui.prog.myqOpen + '" aria-controls="myq-more">' + (ui.prog.myqOpen ? 'ซ่อน' : 'รายละเอียด') + '</button>' : '') + '</div>' +
-      '<div class="myq-main"><div class="myq-txt">' + (main ? '<p class="myq-big">' + esc(main) + '</p>' : '') +
+      '<div class="myq-main"><div class="myq-txt">' + (main ? '<p class="myq-big">' + main + '</p>' : '') +
         '<p class="myq-big' + (main ? ' sub' : '') + '">' + esc(games) + '</p>' + (ahead ? '<p class="myq-ahead" role="status"><b>' + esc(ahead) + '</b></p>' : '') + '</div>' +
         (restBtn ? '<div class="myq-act"><div class="restbox' + (readOnly() ? ' ro' : '') + '">' + restBtn + '</div></div>' : '') + '</div>' +
       (stLine ? '<p class="small myq-st">' + esc(stLine) + '</p>' : '') +
@@ -1408,7 +1414,7 @@
         (joinable && me.status === 'registered' ? '<p class="small muted">ลงชื่อแล้ว • รอผู้จัดกด "มาแล้ว" ที่สนามจึงเข้าคิว</p><div class="btn-row">' + btn('ยกเลิกลงชื่อ', 'unjoin', { cls: 'sm ghost', key: 'join' }) + '</div>' : '') +
         (joinable && me.status === 'left' ? '<div class="btn-row">' + btn('ลงชื่อรอบนี้อีกครั้ง', 'join', { cls: 'sm', key: 'join' }) + '</div>' : '') + '</section>';
     } else if (ui.view.actor && ui.role !== 'organizer') {
-      // R3-AB (ผู้ใช้สั่ง): สมาชิกทุกคนดูโปรแกรมได้ — ไม่ได้ลงชื่อรอบนี้ (myStatus:null) = ดูอย่างเดียว ไม่มีการ์ดคิวของฉัน/ปุ่มพัก
+      // R3-AB (ผู้ใช้สั่ง): สมาชิกทุกคนดูโปรแกรมได้ — ไม่ได้ลงชื่อรอบนี้ (myStatus:null) = ดูอย่างเดียว ไม่มีการ์ดคิวของฉัน/ปุ่มเลิกตี
       h += '<p class="note view-only">คุณยังไม่ได้ลงชื่อรอบนี้ • ดูสนามและคิวได้อย่างเดียว</p>' +
         (joinable ? '<div class="btn-row join-row">' + btn('ลงชื่อรอบนี้', 'join', { cls: 'primary', key: 'join' }) + '</div>' : '');
     } else if (joinable && ui.role === 'organizer') {
@@ -1426,7 +1432,14 @@
     if (d.roster) h += memberCare(d.roster);
     return h;
   }
-  /** แผงดูแลสมาชิก (ผู้จัดของรอบเท่านั้น — R3-A แอดมินที่ไม่ใช่ผู้จัดทำแทนไม่ได้ จึงไม่ได้รับรายชื่อนี้จากเซิร์ฟเวอร์): ป้ายกำลังพัก + ปุ่ม พัก/กลับมาเล่น ข้างชื่อ */
+  /** (161) ปุ่มข้างชื่อสมาชิกของผู้จัด: "เลิกตี" / "กลับมาตี" (เลิกตีแล้ว) / "ตีต่อ" (เลิกหลังเกมนี้ = ยกเลิก) — คำสั่ง setRest/clearRest เดิม */
+  function restBtnFor(p, key) {
+    var nick = p.nickname || plainName(p.memberId);
+    if (p.restPending) return btn('ตีต่อ', 'rest', { cls: 'sm back', key: key, data: { id: p.memberId, v: '0' }, aria: 'ตีต่อ ยกเลิกเลิกตีของ ' + nick });
+    if (p.status === 'resting') return btn('กลับมาตี', 'rest', { cls: 'sm back', key: key, data: { id: p.memberId, v: '0' }, aria: 'กลับมาตี ' + nick });
+    return btn('เลิกตี', 'rest', { cls: 'sm rest', key: key, data: { id: p.memberId, v: '1' }, aria: 'เลิกตี ' + nick });
+  }
+  /** แผงดูแลสมาชิก (ผู้จัดของรอบเท่านั้น — R3-A แอดมินที่ไม่ใช่ผู้จัดทำแทนไม่ได้ จึงไม่ได้รับรายชื่อนี้จากเซิร์ฟเวอร์): ป้ายเลิกตีแล้ว + ปุ่ม เลิกตี/กลับมาตี ข้างชื่อ (161) */
   function memberCare(roster) {
     var f = ui.prog.filter, q = ui.prog.q.trim().toLowerCase();
     var counts = { all: roster.length, ready: 0, resting: 0, playing: 0 };
@@ -1438,14 +1451,13 @@
       return !q || (p.nickname + ' ' + p.memberId).toLowerCase().indexOf(q) !== -1;
     });
     return '<section class="card" aria-labelledby="mc-t">' + cardHead('mc-t', 'users', 'ดูแลสมาชิก') +
-      '<div class="filters">' + [['all', 'ทั้งหมด'], ['ready', 'พร้อมเล่น'], ['resting', 'กำลังพัก'], ['playing', 'อยู่ในสนาม']].map(function (x) {
+      '<div class="filters">' + [['all', 'ทั้งหมด'], ['ready', 'พร้อมเล่น'], ['resting', 'เลิกตี'], ['playing', 'อยู่ในสนาม']].map(function (x) {
         return '<button type="button" class="chip" data-act="set" data-k="prog.filter" data-v="' + x[0] + '" aria-pressed="' + (f === x[0]) + '">' + x[1] + ' <span class="cnt">' + counts[x[0]] + '</span></button>';
       }).join('') + '</div>' +
       '<label class="sr-only" for="mc-q">ค้นหาชื่อ</label><input id="mc-q" type="search" placeholder="ค้นหาชื่อหรือรหัส" data-model="prog.q" data-fk="mcq" value="' + esc(ui.prog.q) + '">' +
       '<ul class="plist">' + rows.map(function (p) {
         var resting = p.status === 'resting' || p.restPending, key = 'rest:' + p.memberId;
-        var b = p.status === 'registered' || p.status === 'left' ? '' : resting ? btn('กลับมาเล่น', 'rest', { cls: 'sm back', key: key, data: { id: p.memberId, v: '0' }, aria: 'กลับมาเล่น ' + p.nickname })
-          : btn('พัก', 'rest', { cls: 'sm rest', key: key, data: { id: p.memberId, v: '1' }, aria: 'พัก ' + p.nickname });
+        var b = p.status === 'registered' || p.status === 'left' ? '' : restBtnFor(p, key);
         return '<li class="prow' + (resting ? ' is-rest' : '') + '"><div class="who">' + lv(p.level) + ' ' + nm(p.memberId) + '<div class="meta">' + statusBadge(p.status, p.restPending) + '</div></div><div class="acts">' + b + '</div></li>';
       }).join('') + '</ul>' + (rows.length ? '' : '<p class="muted">ไม่พบรายชื่อตามตัวกรอง</p>') + '</section>';
   }
@@ -1626,7 +1638,7 @@
     return '<div class="teams2">' + teamBox('A', d, P, slots, model, o) + '<div class="vs-badge" aria-hidden="true">VS</div>' + teamBox('B', d, P, slots, model, o) + '</div>';
   }
   var PAIR_REASON = { PAIR_TYPE_GENDER_UNSET: 'ยังไม่ระบุเพศ', PAIR_TYPE_MISMATCH: 'เพศไม่ตรงรูปแบบคู่', PAIR_TYPE_SPLIT: 'ผู้เล่นที่ล็อกเพศเดียวกันอยู่ทีมเดียวกัน — ย้ายช่องเอง (ระบบไม่ย้ายให้)',
-    PAIR_TYPE_LOCKED_COUNT: 'ล็อกเพศเดียวกันเกินจำนวน', PAIR_TYPE_SHORTAGE: 'คนตามรูปแบบคู่ไม่พอ', PAIR_TYPE_GENDER_FULL: 'เพศนี้ครบแล้ว', PAIR_TYPE_UNKNOWN: 'รูปแบบคู่ไม่ถูกต้อง', REST_PENDING: 'จะพักหลังจบเกม' };
+    PAIR_TYPE_LOCKED_COUNT: 'ล็อกเพศเดียวกันเกินจำนวน', PAIR_TYPE_SHORTAGE: 'คนตามรูปแบบคู่ไม่พอ', PAIR_TYPE_GENDER_FULL: 'เพศนี้ครบแล้ว', PAIR_TYPE_UNKNOWN: 'รูปแบบคู่ไม่ถูกต้อง', REST_PENDING: 'เลิกหลังเกมนี้', RESTING: 'เลิกตีแล้ว' };
   function eligNotes(r) {
     var c = (r.conflicts || []);
     if (!c.length && !r.need) return '';
@@ -1816,14 +1828,14 @@
     var rows = d.players.filter(function (p) { return f === 'all' || (f === 'resting' ? p.status === 'resting' || p.restPending : p.status === f); })
       .sort(function (a, b) { return (a.rotationRank || 999) - (b.rotationRank || 999) || (a.memberId < b.memberId ? -1 : 1); });
     return '<section class="card" aria-labelledby="pl2-t">' + cardHead('pl2-t', 'users', 'ผู้เล่นในรอบ') + '<div class="filters">' +
-      [['ready', 'ลำดับรอ'], ['resting', 'กำลังพัก'], ['playing', 'กำลังเล่น'], ['all', 'ทั้งหมด']].map(function (x) { return '<button type="button" class="chip" data-act="set" data-k="mt.pfilter" data-v="' + x[0] + '" aria-pressed="' + (f === x[0]) + '">' + x[1] + '</button>'; }).join('') +
+      [['ready', 'ลำดับรอ'], ['resting', 'เลิกตี'], ['playing', 'กำลังเล่น'], ['all', 'ทั้งหมด']].map(function (x) { return '<button type="button" class="chip" data-act="set" data-k="mt.pfilter" data-v="' + x[0] + '" aria-pressed="' + (f === x[0]) + '">' + x[1] + '</button>'; }).join('') +
       '</div><ul class="plist">' + rows.map(function (p) {
         var resting = p.status === 'resting' || p.restPending;
-        var meta = [p.rotationRank ? 'ลำดับ ' + p.rotationRank : '', p.waitedMin != null ? 'รอ ' + p.waitedMin + ' นาที' : '', p.status === 'resting' && p.netWaitMin != null ? 'เวลารอก่อนพัก ' + p.netWaitMin + ' นาที' : '',
+        var meta = [p.rotationRank ? 'ลำดับ ' + p.rotationRank : '', p.waitedMin != null ? 'รอ ' + p.waitedMin + ' นาที' : '', // (161) ไม่แสดง "เวลารอก่อนพัก" — กลับมาตี = ต่อท้ายคิว เวลารอเริ่มนับใหม่
           p.queueNumbers.length ? 'อยู่คิว ' + p.queueNumbers.join(', ') : '', 'เล่นแล้ว ' + p.gamesPlayed + ' เกม'].filter(Boolean).join(' • ');
         return '<li class="prow' + (resting ? ' is-rest' : '') + '"><div class="who">' + lv(p.level) + ' ' + nm(p.memberId) + ' ' + statusBadge(p.status, p.restPending) + (p.restRound ? ' ' + badge('เว้นรอบ', 'b-warn') : '') +
           (p.conditions.length ? ' ' + badge('มีเงื่อนไข ' + p.conditions.length, 'b-muted') : '') + '<div class="meta">' + esc(meta) + '</div></div><div class="acts">' +
-          (p.status === 'registered' || p.status === 'left' ? '' : resting ? btn('กลับมาเล่น', 'rest', { cls: 'sm back', key: 'rest:' + p.memberId, data: { id: p.memberId, v: '0' } }) : btn('พัก', 'rest', { cls: 'sm rest', key: 'rest:' + p.memberId, data: { id: p.memberId, v: '1' } })) + '</div></li>';
+          (p.status === 'registered' || p.status === 'left' ? '' : restBtnFor(p, 'rest:' + p.memberId)) + '</div></li>';
       }).join('') + '</ul>' + (rows.length ? '' : '<p class="muted">ไม่มีผู้เล่นในกลุ่มนี้</p>') + '</section>';
   }
   function conditionsSection(d, P) {
@@ -4288,7 +4300,7 @@
     'modal-cancel-back': function (el, e) { if (e.target === el) { ui.confirm = null; renderModal(); } },
     'modal-ok': function () { var c = ui.confirm; ui.confirm = null; renderModal(); if (c && c.run) c.run(); },
     sim: function (el) { var k = el.getAttribute('data-k'), s = api.devtools.getSimulation(), p = {}; p[k] = !s[k]; api.devtools.setSimulation(p); if (k === 'offline' && !s[k]) toast('จำลองเน็ตหลุด: คำสั่งถัดไปจะไม่ถูกบันทึก'); load({ silent: true, clearOffline: k === 'offline' && s[k] }); },
-    'other-device-rest': function () { var r = api.devtools.otherDeviceRest('M013'); toast(r.ok ? 'อีกเครื่องกดพักให้ M013 แล้ว' : r.message); saveState(); load({ silent: true }); },
+    'other-device-rest': function () { var r = api.devtools.otherDeviceRest('M013'); toast(r.ok ? 'อีกเครื่องกดเลิกตีให้ M013 แล้ว' : r.message); saveState(); load({ silent: true }); },
     'other-device-move': function () { var r = api.devtools.otherDeviceMoveQueue(); toast(r.ok ? 'อีกเครื่องย้ายคิวสุดท้ายขึ้นเป็นคิว 1 แล้ว' : r.message); saveState(); load({ silent: true }); },
     reset: function () { ask('รีเซ็ตข้อมูลทดสอบ', 'ข้อมูลสมมติจะกลับไปเริ่มต้น', 'รีเซ็ต', function () { try { sessionStorage.removeItem(STORE_STATE); } catch (e) { /* ignore */ } location.reload(); }, 'danger'); },
     set: function (el) { setPath(el.getAttribute('data-k'), el.getAttribute('data-v')); render(); },
@@ -4296,7 +4308,7 @@
     rest: function (el) {
       var id = el.getAttribute('data-id'), resting = el.getAttribute('data-v') === '1';
       act('rest:' + id, function (a, rid) { return api.setRest(a, { memberId: id, resting: resting, commandId: rid }); },
-        function (r) { return r.data && r.data.restPending ? 'เล่นเกมนี้ให้จบ แล้วจะไม่ถูกจัดต่อ' : resting ? plainName(id) + ' กำลังพัก' : plainName(id) + ' กลับมาเล่นแล้ว'; });
+        function (r) { return r.data && r.data.restPending ? 'ตีเกมนี้ให้จบ แล้วจะไม่ถูกจัดต่อ' : resting ? plainName(id) + ' เลิกตีแล้ว' : r.data && r.data.status === 'playing' ? plainName(id) + ' ตีต่อ (ยกเลิกเลิกตีแล้ว)' : plainName(id) + ' กลับมาตีแล้ว • ต่อท้ายคิว'; }); // (161)
     },
     'hist-date': function (el) { go('history', { date: el.getAttribute('data-d') || null }); },
     arrive: function (el) {

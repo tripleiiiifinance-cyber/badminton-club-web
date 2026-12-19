@@ -26,7 +26,7 @@ var BadmintonApiAdapter = (function () {
   var MIN = 60000, BKK = 7 * 3600000, QUEUE_MAX = 10;
   function clone(x) { return x == null ? x : JSON.parse(JSON.stringify(x)); }
   /** ข้อความผิดพลาดบางคำสั่งของเซิร์ฟเวอร์มีชื่อสถานะภาษาอังกฤษ (เช่น "สถานะ ready") → แปลเป็นไทยก่อนถึงจอ (ไม่เปลี่ยนรหัส code) */
-  var STATUS_WORD_TH = { ready: 'พร้อมเล่น', resting: 'กำลังพัก', playing: 'กำลังเล่น', called: 'เรียกลงสนามแล้ว', registered: 'ลงชื่อแล้ว ยังไม่มา', left: 'กลับบ้านแล้ว',
+  var STATUS_WORD_TH = { ready: 'พร้อมเล่น', resting: 'เลิกตีแล้ว', playing: 'กำลังเล่น', called: 'เรียกลงสนามแล้ว', registered: 'ลงชื่อแล้ว ยังไม่มา', left: 'กลับบ้านแล้ว',
     queued: 'อยู่ในคิว', reserved: 'จองสนามแล้ว', proposed: 'รอยืนยัน', finished: 'จบแล้ว', cancelled: 'ยกเลิกแล้ว', draft: 'ยังไม่เช็คบิล', frozen: 'เช็คบิลแล้ว',
     paid: 'จ่ายแล้ว', void: 'ยกเลิกแล้ว', pending: 'รอตรวจ', confirmed: 'ยืนยันแล้ว', rejected: 'ไม่ผ่าน' };
   function thaiStatusText(t) {
@@ -242,7 +242,7 @@ var BadmintonApiAdapter = (function () {
   function describeError(res) {
     if (!res) return 'เกิดข้อผิดพลาด';
     if (res.code === 'SCHEMA_OUTDATED') return schemaOutdatedText(res);
-    var head = ADJUST_ONLY[res.code] ? ADJUST_TH[res.code] : res.message || CODE_TH[res.code] || ('ทำรายการไม่สำเร็จ (' + res.code + ')');
+    var head = ADJUST_ONLY[res.code] ? ADJUST_TH[res.code] : REST_CODE_TH[res.code] || res.message || CODE_TH[res.code] || ('ทำรายการไม่สำเร็จ (' + res.code + ')');
     if (CODE_TH[res.code] && res.message && res.message !== CODE_TH[res.code] && /STALE|NETWORK|LOCK/.test(res.code)) head = CODE_TH[res.code];
     var errs = (res.errors || []).map(function (e) { return e.message; }).filter(Boolean);
     var w = (res.warnings || []).map(function (e) { return e.message; }).filter(Boolean);
@@ -251,8 +251,20 @@ var BadmintonApiAdapter = (function () {
   /** R3-G: คำที่ผู้ใช้เห็น "ตรึงบิล" → "เช็คบิล" (รวมข้อความจากเซิร์ฟเวอร์; ชื่อคำสั่ง freezeBills คงเดิม) */
   // ชั้นกันพลาด: ตัดรหัสข้อตัดสิน/รายงานภายใน เช่น "(R3-A)", "(R2-4, R3-B)", "QA-27" ไม่ให้ถึงจอ (รหัสสมาชิก M001/เกม G0013 ไม่โดน)
   var INTERNAL_REF = /\s*[(（]\s*(?:R\d+-[A-Za-z0-9]{1,3}|QA-\d+)(?:\s*[,/、]\s*(?:R\d+-[A-Za-z0-9]{1,3}|QA-\d+))*\s*[)）]|\s*\b(?:R\d+-[A-Z0-9]{1,3}|QA-\d+)\b/g;
+  /**
+   * (161) ระบบ "พัก" ถูกแทนด้วย "เลิกตี" ในหน้าจอ (เซิร์ฟเวอร์ยังใช้คำสั่ง setRest/clearRest และข้อความเดิมที่มีคำว่าพัก)
+   * → รหัสผิดพลาดของเลิกตีใช้ข้อความไทยฝั่งหน้าจอแทนข้อความเซิร์ฟเวอร์ • คำว่าพักในข้อความอื่นของเซิร์ฟเวอร์ (รายชื่อใน errors) แปลงใน userTerms
+   */
+  var REST_CODE_TH = {
+    NOT_AVAILABLE_TO_REST: 'ยังกดเลิกตีไม่ได้ (ต้องให้ผู้จัดกด "มาแล้ว" ก่อน หรือกลับบ้านแล้ว)',
+    NOT_RESTING: 'ไม่ได้อยู่ในสถานะเลิกตีแล้ว (อาจกลับมาตีจากอีกเครื่องแล้ว)'
+  };
+  function restWords(s) {
+    return s.replace(/(?:ขอ|จะ)พักหลังจบเกม(?:นี้)?/g, 'เลิกหลังเกมนี้').replace(/กำลังพัก/g, 'เลิกตีแล้ว').replace(/ขอพัก/g, 'เลิกหลังเกมนี้')
+      .replace(/ไม่ได้พักอยู่/g, 'ไม่ได้เลิกตีอยู่').replace(/พักไม่ได้/g, 'เลิกตีไม่ได้').replace(/กลับมาเล่น/g, 'กลับมาตี').replace(/กลับจากพัก/g, 'กลับมาตี').replace(/คนพัก/g, 'คนเลิกตี');
+  }
   function userTerms(s) {
-    return String(s).replace(INTERNAL_REF, '').replace(/บิล(รอบนี้)?(ถูก)?ตรึงแล้ว/g, 'รอบนี้เช็คบิลแล้ว').replace(/ตรึงบิล/g, 'เช็คบิล').replace(/(ถูก)?ตรึงแล้ว/g, 'เช็คบิลแล้ว').replace(/ตรึง/g, 'เช็คบิล');
+    return restWords(String(s)).replace(INTERNAL_REF, '').replace(/บิล(รอบนี้)?(ถูก)?ตรึงแล้ว/g, 'รอบนี้เช็คบิลแล้ว').replace(/ตรึงบิล/g, 'เช็คบิล').replace(/(ถูก)?ตรึงแล้ว/g, 'เช็คบิลแล้ว').replace(/ตรึง/g, 'เช็คบิล');
   }
   function errorKind(res) { return res ? CODE_KIND[res.code] || 'invalid' : 'invalid'; }
 
@@ -1291,7 +1303,7 @@ var BadmintonApiAdapter = (function () {
             event: q.event ? clone(q.event) : undefined, // แชท 22: ป้ายประลองยุทธ (ไม่มีคีย์ = เกมทั่วไป)
             waitingForPlayers: all.some(function (id) { return id && busy[id]; }) };
         }), roster: null };
-      // ดูแลสมาชิก (พัก/กลับมาเล่นแทน): ผู้จัดของรอบเท่านั้น (R3-A) — ใช้ matchingView ซึ่งเซิร์ฟเวอร์ส่งให้ผู้จัดเท่านั้น
+      // ดูแลสมาชิก (เลิกตี/กลับมาตีแทน — 161): ผู้จัดของรอบเท่านั้น (R3-A) — ใช้ matchingView ซึ่งเซิร์ฟเวอร์ส่งให้ผู้จัดเท่านั้น
       // R4-C: คำขอจัดคู่ของฉัน + รายชื่อที่เลือกได้ (programView มีเสมอ; เซิร์ฟเวอร์รุ่นเก่าไม่มี = [])
       out.myMatchRequests = (d.myMatchRequests || []).map(normMatchRequest);
       out.requestCandidates = (d.requestCandidates || []).map(function (x) { return { memberId: x.memberId, nickname: x.nickname, level: x.level, hasPendingRequest: !!x.hasPendingRequest }; });
@@ -1537,7 +1549,7 @@ var BadmintonApiAdapter = (function () {
           .sort(function (a, b) { return (a.rotationRank || 999) - (b.rotationRank || 999) || (a.memberId < b.memberId ? -1 : 1); })
           .map(function (x) { return { memberId: x.memberId, nickname: x.nickname, level: x.level, position: x.rotationRank, waitedMin: x.waitedMin,
             eligible: x.status !== 'resting' && !x.restPending, busyNow: x.status === 'playing' || x.status === 'called',
-            reasons: x.status === 'resting' || x.restPending ? [{ code: 'RESTING', message: 'กำลังพัก' }] : [] }; }), need: null, conflicts: [], engine: 'fallback-order' };
+            reasons: x.status === 'resting' || x.restPending ? [{ code: 'RESTING', message: x.restPending ? 'เลิกหลังเกมนี้' : 'เลิกตีแล้ว' }] : [] }; }), need: null, conflicts: [], engine: 'fallback-order' };
       },
       /** Auto Matching: 0 คน = auto (count/fillAll), 1–3 คน = semi ล็อกคนที่เลือก (1 เกม) — สัญญา 5f */
       plan: function (model, p) {
@@ -1600,7 +1612,7 @@ var BadmintonApiAdapter = (function () {
       expireSlips: function () { return backend.expireSlips(); },
       calls: function () { return clone(calls); },
       backend: backend,
-      /** อีกเครื่อง (ผู้จัด M002) กดพักให้สมาชิก — ผ่านคำสั่งเซิร์ฟเวอร์ ไม่ผ่านการหน่วงเวลา */
+      /** อีกเครื่อง (ผู้จัด M002) กดเลิกตีให้สมาชิก (setRest) — ผ่านคำสั่งเซิร์ฟเวอร์ ไม่ผ่านการหน่วงเวลา */
       otherDeviceRest: function (memberId) { return clone(send('setRest', { memberId: 'M002' }, { memberId: memberId })); },
       otherDeviceMoveQueue: function () {
         var qd = read('queueDetail', { memberId: 'M002' }, SID), mv = read('matchingView', { memberId: 'M002' }, SID);
@@ -1686,11 +1698,12 @@ var BadmintonApiAdapter = (function () {
             so.valueJson = vj; backend._repo.update('ClubSettings', 'standingOrganizers', so, so.version);
           }
         }
-        if (name === 'courts-full-long') {
+        if (name === 'courts-full-long' || name === 'courts-long') {
           // แชท 24 (คำตัดสิน 151): ฉากจับภาพกล่องสนามกระชับ — เรียกเกมในคิวลงสนามว่าง (4 สนามเต็ม) + ชื่อเล่นยาวมาก (สมมติ) ในสนาม 1
+          // (158) courts-long = สนามตามฉากปกติ (เล่นอยู่ 3 + ว่าง 1) + ชื่อยาวในสนาม 1 — ไม่เรียกเกมลงสนามว่าง
           var pv0 = read('programView', ORG, SID);
-          var freeC = pv0.ok ? pv0.data.courts.filter(function (c) { return c.status === 'free'; }).map(function (c) { return c.courtId; }) : [];
-          (pv0.ok ? pv0.data.queue : []).some(function (q) {
+          var freeC = pv0.ok && name === 'courts-full-long' ? pv0.data.courts.filter(function (c) { return c.status === 'free'; }).map(function (c) { return c.courtId; }) : [];
+          (pv0.ok && freeC.length ? pv0.data.queue : []).some(function (q) {
             if (!freeC.length) return true;
             var g = backend._repo.get('Games', q.gameId), sq = backend._repo.get('Sessions', SID);
             var r = g ? run('callToCourt', ORG, { gameId: q.gameId, courtId: freeC[0], expectedVersion: g.version, expectedQueueVersion: sq.queueVersion }) : null;

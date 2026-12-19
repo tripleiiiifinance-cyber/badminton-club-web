@@ -626,7 +626,7 @@ var BadmintonBilling = (function () {
           type: 'court',
           ref: sessionId || 'COURT',
           amountSatang: courtFee,
-          note: 'ค่าสนามเหมาต่อคนต่อรอบ (คิดครั้งเดียว ไม่ขึ้นกับการพัก/กลับมาเล่น)'
+          note: 'ค่าสนามเหมาต่อคนต่อรอบ (คิดครั้งเดียว)'
         });
       } else if (cancelledOnly[id]) {
         warn('ATTENDEE_NO_GAMES', who(id) + ' ลงเฉพาะเกมที่ยกเลิก (ไม่นับเป็นการลงเล่น) — ไม่คิดค่าสนาม คิดเฉพาะค่าลูกหาร 4', { memberIds: [id], cancelledGameIds: cancelledOnly[id].slice() }, INFO);

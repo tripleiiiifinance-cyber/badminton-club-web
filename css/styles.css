@@ -1764,19 +1764,31 @@ a.ctab { text-decoration: none; }
 .courts[data-cm] .court.cm .badge::before { width: .4rem; height: .4rem; }
 .courts[data-cm] .court.cm > .evtag { margin: 0; font-size: .72rem; white-space: nowrap; overflow: hidden; min-height: 0; }
 .courts[data-cm] .court.cm > .evtag span { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.court-mini { background: var(--court); border-radius: 6px; padding: 4px; display: flex; flex-direction: column; gap: 2px; flex: 1 1 auto; justify-content: center; }
-.court-mini .cm-team { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px; }
-.court-mini .clabel { position: relative; transform: none; max-width: none; width: 100%; min-height: 32px; justify-content: center; padding: 0 .25rem; font-size: .76rem; }
-.court-mini .clabel .cl2 { display: none; }
-.court-mini .clabel::before { inset: -4px -1px; }
-.court-mini .cm-net { position: relative; height: 14px; display: flex; align-items: center; justify-content: center; }
-.court-mini .cm-net::before { content: ""; position: absolute; left: 4px; right: 4px; top: 50%; border-top: 2px dashed rgba(255, 255, 255, .85); }
-.court-mini .cm-net span { position: relative; background: var(--court); color: #fff; font-size: .62rem; font-weight: 800; padding: 0 .35rem; letter-spacing: .04em; }
-.court-mini.free { background: #4f6a92; min-height: 40px; flex: 1 1 auto; align-items: center; }
-.court-mini .court-free { position: static; font-size: .9rem; }
+/* (158) ตัวสนาม = รูปสนามแบดเดิม (court-svg + ป้ายชื่อบนสนาม) ย่อขนาด: ป้ายกว้างได้เกือบครึ่งฝั่ง (เกินกล่องเสิร์ฟ — ทับเส้นในได้ ไม่ข้ามตาข่าย), ระดับมือซ่อน (แตะดูชื่อเต็ม) */
+/* (160) ป้ายชื่อเล็กลงให้สมดุลกับรูปสนามย่อ: 10.5px (ไม่ต่ำกว่า 10px) สูง 18px วางกึ่งกลางแต่ละส่วนสี่ของสนาม (SPOT_CM ใน app.js)
+   กว้างได้ ≤44% ของสนาม (ศูนย์กลาง 25%/75% → ขอบป้าย 3–47% / 53–97% ไม่ข้ามตาข่าย) • รูปสนามเตี้ยลงเล็กน้อย (1340:560) ป้ายบน-ล่างยังห่างกัน ≥10px */
+.court-box.cb-cm { margin-top: 0; flex: 0 0 auto; aspect-ratio: 1340 / 560; }
+.cb-cm .clabel { max-width: 44%; min-height: 18px; padding: 0 .28rem; font-size: 10.5px; line-height: 1.15; border-radius: 4px; letter-spacing: 0; box-shadow: 0 1px 2px rgba(10, 25, 50, .22); }
+.cb-cm .clabel .cl2 { display: none; }
+.cb-cm .clabel::before { inset: -4px -1px; }
+.cb-cm .clabel.me { box-shadow: 0 0 0 1.5px var(--lux-gold); }
+.court-box.cb-free { aspect-ratio: auto; min-height: 40px; flex: 1 1 auto; }
+.cb-free .court-svg .cl, .cb-free .court-svg .net { stroke-opacity: .45; }
+.cb-free .court-free { font-size: .9rem; }
+/* หัวกล่องบรรทัดเดียว (ไม่ตัดบรรทัด): สนาม N + เลขเกม + สถานะ — จอแคบให้ป้ายสถานะหดตัด … ก่อน */
+.courts[data-cm] .court.cm header { flex-wrap: nowrap; gap: .2rem; }
+.courts[data-cm] .court.cm header h3 { flex: 0 1 auto; font-size: .84rem; overflow: hidden; text-overflow: ellipsis; }
+.courts[data-cm] .court.cm header h3 .gno { font-size: .7rem; font-weight: 700; color: var(--muted); margin-left: 1px; }
+.courts[data-cm] .court.cm .cm-st { flex: 0 1 auto; min-width: 0; display: inline-flex; }
+.courts[data-cm] .court.cm .cm-st .badge { font-size: .7rem; padding: .02rem .28rem; gap: 0; white-space: nowrap; }
+.courts[data-cm] .court.cm .cm-st .badge::before { display: none; } /* จอแคบ: สีป้ายบอกสถานะ + ข้อความ (ไอคอนจุด/สามเหลี่ยมกินที่จนเลขเกมถูกตัด) */
+.courts[data-cm] .court.cm { padding-left: .4rem; padding-right: .4rem; }
+@media (min-width: 420px) { .courts[data-cm] .court.cm .cm-st .badge { gap: .2rem; } .courts[data-cm] .court.cm .cm-st .badge::before { display: block; width: .4rem; height: .4rem; } .courts[data-cm] .court.cm .cm-st .b-play::before { width: 0; height: 0; border-left-width: .36rem; border-top-width: .22rem; border-bottom-width: .22rem; } }
+.cb-cm .court-svg .cl { stroke-width: 1.25px; }
+.cb-cm .court-svg .net { stroke-width: 2px; stroke-dasharray: 3 2; }
 .courts[data-cm] .court.cm .cm-repl { margin: 0; }
 .courts[data-cm] .court-full { grid-column: 1 / -1; margin: 0; }
-@media (min-width: 600px) { .court-mini .clabel { font-size: .86rem; min-height: 36px; } .courts[data-cm] .court.cm header h3 { font-size: 1.02rem; } .courts[data-cm] .court.cm .badge { font-size: .78rem; } }
+@media (min-width: 600px) { .cb-cm .clabel { font-size: .78rem; min-height: 22px; padding: 0 .4rem; } .courts[data-cm] .court.cm header h3 { font-size: 1.02rem; } .courts[data-cm] .court.cm .badge { font-size: .78rem; } }
 /* แชท 24 (ผู้ใช้สั่ง): การ์ดคิวของฉันแบบกระชับ (มุมมองที่ไม่ใช่ผู้จัด) — เห็นคิวแรกโดยไม่ต้องเลื่อนบนจอ 360×740 / 390×844 */
 .hero.myq.myq-cm { padding: .6rem .75rem; }
 .myq-cm .myq-top { display: flex; align-items: center; justify-content: space-between; gap: .5rem; min-width: 0; }
@@ -1802,8 +1814,10 @@ a.ctab { text-decoration: none; }
 .prog-cm .ptabs { margin: 0 0 .5rem; }
 .prog-cm .ptabs .ctab { min-height: 44px; flex-direction: row; gap: 6px; }
 .prog-cm .card-head.sec-head { margin: .6rem 0 .35rem; }
-.prog-cm .courts[data-cm] .court-mini .clabel { min-height: 32px; }
 .prog-cm .courts[data-cm] .court.cm { gap: .2rem; }.prog-cm section[aria-labelledby="ct-t"] > .card-head.sec-head { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; margin: 0; }
 .prog-cm section[aria-labelledby="ct-t"] { position: relative; margin-top: .6rem; }.myq-cm .myq-act .restbox { margin-top: 0; }
 .myq-cm .myq-st { margin: .3rem 0 0; font-weight: 600; }
+/* QA (161): วลีที่ห่อ .nw ไม่ตัดกลาง; บรรทัดในการ์ดกระชับไม่ให้คำเดี่ยวค้างบรรทัดท้าย */
+.myq-cm .nw { white-space: nowrap; }
+.myq-cm .myq-big, .myq-cm .myq-st, .myq-cm .myq-ahead { text-wrap: pretty; }
 .myq-cm .myq-more > summary, .myq-cm .myq-tg { min-height: 44px; }
