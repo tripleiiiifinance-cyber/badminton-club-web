@@ -4,5 +4,5 @@ window.BADMINTON_CONFIG = Object.freeze({
   "apiUrl": "https://script.google.com/macros/s/AKfycbyhmuEJKmBhW_g5C6gQiYCmoA2wIFFp_SsZ5bZABJAjiLaJ-gi-rguAwZdGKEGtgJhN/exec",
   "transport": "fetch",
   "redirectUri": "https://tripleiiiifinance-cyber.github.io/badminton-club-web/",
-  "appVersion": 16
+  "appVersion": 17
 });
